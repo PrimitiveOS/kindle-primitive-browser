@@ -4,6 +4,17 @@
 use super::Browser;
 
 impl Browser {
+    /// Set the text size (a percent from `TEXT_STEPS`) and reflow the page. The host's Display sheet sends it.
+    pub fn set_text_size(&mut self, pct: u32) -> bool {
+        if !crate::settings::TEXT_STEPS.contains(&pct) || pct == self.settings.text_pct {
+            return false;
+        }
+        self.settings.text_pct = pct;
+        self.settings.save();
+        self.reflow();
+        true
+    }
+
     /// Whether a tap is still waiting for the page's answer.
     pub fn busy(&self) -> bool {
         !self.pending_taps.is_empty()

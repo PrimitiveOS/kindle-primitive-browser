@@ -120,8 +120,12 @@ impl Renderer {
             "delete" => browser.delete_text(),
             "go" => browser.commit_text(),
             "cancel_input" => browser.cancel_text(),
-            // Text size and media belong to features this build does not have yet.
-            "textsize" | "media_status" | "media_toggle" | "media_play" | "youtube_resume" => {
+            "textsize" => {
+                let pct: u32 = argument.parse().map_err(|_| "Invalid text size")?;
+                browser.set_text_size(pct);
+            }
+            // Media belongs to features this build does not have.
+            "media_status" | "media_toggle" | "media_play" | "youtube_resume" => {
                 return Ok(None)
             }
             "resume" => {}

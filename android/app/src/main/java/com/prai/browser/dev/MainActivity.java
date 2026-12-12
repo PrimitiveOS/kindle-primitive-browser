@@ -108,19 +108,6 @@ public final class MainActivity extends Activity {
     private TextView statusText;
     private Button retry;
     private String pendingExternalUrl;
-    private RendererProcess.EditorInput editorInput;
-    private AlertDialog editorDialog;
-    private EditText addressEditor;
-    private boolean editorResultPending;
-    private boolean editorTapPending;
-    private float editorTapScreenX;
-    private float editorTapScreenY;
-    private final Runnable replayEditorTap = this::replayEditorTap;
-    private boolean editorOutsideTouch;
-    private boolean editorOutsideTouchMoved;
-    private float editorOutsideDownX;
-    private float editorOutsideDownY;
-    private long editorOutsideDownTime;
     private float pendingScroll;
     private boolean showImages;
     private boolean readerMode;
@@ -138,60 +125,6 @@ public final class MainActivity extends Activity {
             openExternalUrl(getIntent());
         }
         createLayout();
-    }
-
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent event) {
-        if (editorOutsideTouch) {
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_MOVE) {
-                float dx = event.getRawX() - editorOutsideDownX;
-                float dy = event.getRawY() - editorOutsideDownY;
-                int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-                if (dx * dx + dy * dy > touchSlop * touchSlop) {
-                    editorOutsideTouchMoved = true;
-                }
-                return true;
-            }
-            if (action == MotionEvent.ACTION_UP) {
-                editorOutsideTouch = false;
-                boolean tap = !editorOutsideTouchMoved
-                    && event.getEventTime() - editorOutsideDownTime
-                        < ViewConfiguration.getLongPressTimeout();
-                int[] surfaceOrigin = new int[2];
-                surface.getLocationOnScreen(surfaceOrigin);
-                commitEditorForOutsideTouch(
-                    event.getRawX() - surfaceOrigin[0],
-                    event.getRawY() - surfaceOrigin[1],
-                    tap
-                );
-                return true;
-            }
-            if (action == MotionEvent.ACTION_CANCEL) {
-                editorOutsideTouch = false;
-                return true;
-            }
-            return true;
-        }
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN
-            && addressEditor != null
-            && !isInsideAddressEditor(event.getRawX(), event.getRawY())) {
-            editorOutsideTouch = true;
-            editorOutsideTouchMoved = false;
-            editorOutsideDownX = event.getRawX();
-            editorOutsideDownY = event.getRawY();
-            editorOutsideDownTime = event.getDownTime();
-            return true;
-        }
-        return super.dispatchTouchEvent(event);
-    }
-
-    private boolean isInsideAddressEditor(float screenX, float screenY) {
-        if (addressEditor == null) return false;
-        int[] origin = new int[2];
-        addressEditor.getLocationOnScreen(origin);
-        return screenX >= origin[0] && screenX < origin[0] + addressEditor.getWidth()
-            && screenY >= origin[1] && screenY < origin[1] + addressEditor.getHeight();
     }
 
     @Override
@@ -213,9 +146,6 @@ public final class MainActivity extends Activity {
             pendingExternalUrl = url;
         } else {
             surface.stopScrolling();
-            if (editorInput != null && !editorResultPending) {
-                completeEditor("cancel_input");
-            }
             enqueue("address " + url);
         }
     }
@@ -298,7 +228,7 @@ public final class MainActivity extends Activity {
     }
 
     private void updatePageTurnButtons() {
-        boolean show = pageTurnButtonsEnabled && pageTurns != null && !loading && !failed && editorInput == null
+        boolean show = pageTurnButtonsEnabled && pageTurns != null && !loading && !failed
             && controlsDialog == null && findBar.getVisibility() != View.VISIBLE
             && surface.bitmap != null && surface.bitmap.getWidth() == rendererWidth;
         pageTurnButtons.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -319,7 +249,7 @@ public final class MainActivity extends Activity {
     }
 
     private void requestPageTurn(int direction) {
-        if (editorInput == null && !loading && !failed) {
+        if (!loading && !failed) {
             surface.stopScrolling();
             enqueue("page " + direction);
         }
@@ -462,7 +392,7 @@ public final class MainActivity extends Activity {
     }
 
     private void updateViewport(int width, int height) {
-        if (width == 0 || height == 0 || editorInput != null) {
+        if (width == 0 || height == 0) {
             return;
         }
         int calculated = Math.round((float) width * RENDER_HEIGHT / height);
@@ -492,7 +422,7 @@ public final class MainActivity extends Activity {
     }
 
     private void scrollBy(float pixels) {
-        if (destroyed || failed || loading || editorInput != null) {
+        if (destroyed || failed || loading) {
             return;
         }
         pendingScroll += pixels;
@@ -528,8 +458,7 @@ public final class MainActivity extends Activity {
                     process.destroy();
                     return;
                 }
-                RendererProcess.Frame frame = process.command(command,
-                    progress -> main.post(() -> receiveProgress(progress)));
+                RendererProcess.Frame frame = process.command(command);
                 main.post(() -> receive(frame));
             } catch (IOException | RuntimeException error) {
                 Log.e(LOG_TAG, "Renderer could not complete its command", error);
@@ -540,19 +469,6 @@ public final class MainActivity extends Activity {
                 main.post(() -> showFailure());
             }
         });
-    }
-
-    private void receiveProgress(RendererProcess.Frame frame) {
-        if (destroyed) {
-            return;
-        }
-        loading = true;
-        surface.setLoadProgress(frame.progress);
-        updatePageTurnButtons();
-        if (frame.bitmap != null) {
-            surface.setBitmap(frame.bitmap);
-            status.setVisibility(View.GONE);
-        }
     }
 
     private boolean cancelLoad() {
@@ -584,7 +500,6 @@ public final class MainActivity extends Activity {
         busy = false;
         loading = frame.progress >= 0;
         cancelling = false;
-        surface.setLoadProgress(frame.progress);
         if (frame.exit) {
             finish();
             return;
@@ -615,21 +530,6 @@ public final class MainActivity extends Activity {
             fitFindBar();
         }
         updateTyping(frame.typing);
-        boolean wasEditing = editorInput != null;
-        editorInput = frame.input;
-        if (editorInput == null) {
-            editorResultPending = false;
-            dismissEditor();
-            if (wasEditing) {
-                updateViewport(surface.getWidth(), surface.getHeight());
-            }
-        } else {
-            showEditor();
-        }
-        if (editorTapPending) {
-            main.removeCallbacks(replayEditorTap);
-            main.post(replayEditorTap);
-        }
         updatePageTurnButtons();
         drain();
         schedulePoll();
@@ -1013,237 +913,8 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void showEditor() {
-        if (!visible || editorInput == null || editorDialog != null || addressEditor != null
-            || editorResultPending) {
-            return;
-        }
-        final RendererProcess.EditorInput request = editorInput;
-        if (request.kind.equals("address")) {
-            showAddressEditor(request);
-            return;
-        }
-        if (request.bounds != null) {
-            showFormEditor(request);
-            return;
-        }
-        boolean find = request.kind.equals("find");
-        final EditText field = new EditText(this);
-        field.setSingleLine(!request.multiline);
-        int inputType = InputType.TYPE_CLASS_TEXT;
-        if (request.password) {
-            inputType |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
-        } else if (request.multiline) {
-            inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
-            field.setMaxLines(5);
-        }
-        field.setInputType(inputType);
-        if (!request.multiline) {
-            field.setImeOptions(find ? EditorInfo.IME_ACTION_SEARCH : EditorInfo.IME_ACTION_DONE);
-        }
-        field.setText(request.text);
-        field.setSelection(field.length());
-
-        FrameLayout fieldContainer = new FrameLayout(this);
-        fieldContainer.setPadding(dp(16), dp(4), dp(16), dp(4));
-        fieldContainer.addView(field, new FrameLayout.LayoutParams(-1, -2));
-        final String action = find ? "Find" : "Done";
-        AlertDialog dialog = new AlertDialog.Builder(this)
-            .setTitle(find ? "Find in page" : "Edit field")
-            .setView(fieldContainer)
-            .setPositiveButton(action, null)
-            .setNegativeButton("Cancel", (closed, which) -> completeEditor("cancel_input"))
-            .setOnCancelListener(closed -> completeEditor("cancel_input"))
-            .create();
-        editorDialog = dialog;
-        bindEditorAction(field, request.multiline);
-        Window window = dialog.getWindow();
-        if (window != null) {
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        }
-        field.requestFocus();
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> submitEditor(field));
-    }
-
-    private void showAddressEditor(RendererProcess.EditorInput request) {
-        if (request.bounds == null) {
-            completeEditor("cancel_input");
-            return;
-        }
-        EditText field = new EditText(this) {
-            @Override
-            public boolean onKeyPreIme(int keyCode, KeyEvent event) {
-                if (keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-                        MainActivity.this.completeEditor("cancel_input");
-                    }
-                    return true;
-                }
-                return super.onKeyPreIme(keyCode, event);
-            }
-        };
-        field.setSingleLine(true);
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        field.setImeOptions(EditorInfo.IME_ACTION_GO);
-        field.setHint("Search or type an address");
-        field.setTextColor(themeColor(INK));
-        field.setHintTextColor(themeColor(0xff777777));
-        field.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
-        field.setIncludeFontPadding(false);
-        field.setText(request.text);
-        field.setSelectAllOnFocus(true);
-        bindEditorAction(field, false);
-        addressEditor = field;
-        content.addView(field);
-        positionAddressEditor();
-        field.requestFocus();
-        field.post(() -> {
-            if (addressEditor == field) {
-                inputMethod().showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
-            }
-        });
-    }
-
-    private void showFormEditor(RendererProcess.EditorInput request) {
-        EditText field = new EditText(this) {
-            @Override
-            public boolean onKeyPreIme(int keyCode, KeyEvent event) {
-                if (keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-                        MainActivity.this.completeEditor("cancel_input");
-                    }
-                    return true;
-                }
-                return super.onKeyPreIme(keyCode, event);
-            }
-        };
-        field.setSingleLine(true);
-        int inputType = InputType.TYPE_CLASS_TEXT;
-        if (request.password) inputType |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
-        field.setInputType(inputType);
-        field.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        field.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
-        field.setIncludeFontPadding(false);
-        field.setText(request.text);
-        field.setSelection(field.length());
-        bindEditorAction(field, false);
-        addressEditor = field;
-        content.addView(field);
-        positionAddressEditor();
-        field.requestFocus();
-        field.post(() -> {
-            if (addressEditor == field) {
-                inputMethod().showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
-            }
-        });
-    }
-
-    private void positionAddressEditor() {
-        if (addressEditor == null) {
-            return;
-        }
-        RectF box = surface.mapFromBitmap(editorInput.bounds);
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-            Math.round(box.width()), Math.round(box.height()), Gravity.TOP | Gravity.LEFT);
-        params.leftMargin = Math.round(box.left);
-        params.topMargin = Math.round(box.top);
-        boolean address = editorInput.kind.equals("address");
-        GradientDrawable background = new GradientDrawable();
-        if (address) {
-            background.setColor(themeColor(0xfff1f1f1));
-            background.setCornerRadius(box.height() / 2);
-        } else {
-            background.setColor(themeColor(0xfffffdf9));
-            background.setCornerRadius(8 * surface.scale);
-            background.setStroke(Math.max(1, Math.round(surface.scale)), themeColor(0xffcfc5b7));
-        }
-        addressEditor.setBackgroundDrawable(background);
-        int padding = Math.round((address ? 15 : 9) * surface.scale);
-        addressEditor.setPadding(padding, 0, padding, 0);
-        addressEditor.setTextSize(TypedValue.COMPLEX_UNIT_PX, (address ? 30 : 14) * surface.scale);
-        addressEditor.setLayoutParams(params);
-    }
-
     private InputMethodManager inputMethod() {
         return (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-    }
-
-    private void submitEditor(EditText field) {
-        String command = "input " + JSONObject.quote(field.getText().toString());
-        if (RendererProcess.fitsCommand(command)) {
-            completeEditor(command);
-        } else {
-            field.setError("This text is too long.");
-        }
-    }
-
-    private void commitEditorForOutsideTouch(float x, float y, boolean replayTap) {
-        EditText field = addressEditor;
-        if (field == null || editorInput == null || editorResultPending) return;
-        String command = "input " + JSONObject.quote(field.getText().toString());
-        if (!RendererProcess.fitsCommand(command)) {
-            field.setError("This text is too long.");
-            return;
-        }
-        if (replayTap) {
-            editorTapPending = true;
-            editorTapScreenX = x;
-            editorTapScreenY = y;
-        }
-        completeEditor(command);
-    }
-
-    private void replayEditorTap() {
-        if (!editorTapPending) return;
-        if (destroyed || failed) {
-            editorTapPending = false;
-            return;
-        }
-        if (busy || loading || editorInput != null || !commands.isEmpty()) {
-            main.postDelayed(replayEditorTap, 50);
-            return;
-        }
-        editorTapPending = false;
-        surface.tapAtScreen(editorTapScreenX, editorTapScreenY);
-    }
-
-    private void bindEditorAction(EditText field, boolean multiline) {
-        field.setOnEditorActionListener((view, actionId, key) -> {
-            boolean enter = key != null && key.getKeyCode() == KeyEvent.KEYCODE_ENTER;
-            if (!multiline && (actionId == EditorInfo.IME_ACTION_GO
-                || actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE
-                || (enter && key.getAction() == KeyEvent.ACTION_UP))) {
-                submitEditor(field);
-                return true;
-            }
-            return !multiline && enter;
-        });
-    }
-
-    private void completeEditor(String command) {
-        if (editorInput == null || editorResultPending) {
-            return;
-        }
-        editorResultPending = true;
-        dismissEditor();
-        enqueue(command);
-    }
-
-    private void dismissEditor() {
-        if (addressEditor != null) {
-            EditText field = addressEditor;
-            addressEditor = null;
-            inputMethod().hideSoftInputFromWindow(field.getWindowToken(), 0);
-            content.removeView(field);
-            content.requestFocus();
-        }
-        if (editorDialog != null) {
-            AlertDialog dialog = editorDialog;
-            editorDialog = null;
-            dialog.dismiss();
-        }
     }
 
     private void schedulePoll() {
@@ -1261,12 +932,8 @@ public final class MainActivity extends Activity {
         busy = false;
         loading = false;
         cancelling = false;
-        surface.setLoadProgress(-1);
         commands.clear();
         surface.stopScrolling();
-        editorInput = null;
-        editorResultPending = false;
-        dismissEditor();
         canGoBack = false;
         statusText.setText("The browser renderer could not start or has stopped.");
         status.setVisibility(View.VISIBLE);
@@ -1286,7 +953,6 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         visible = true;
-        showEditor();
         schedulePoll();
     }
 
@@ -1304,9 +970,7 @@ public final class MainActivity extends Activity {
             enqueue("cancel_input");
             return;
         }
-        if (addressEditor != null) {
-            completeEditor("cancel_input");
-        } else if (findBar.getVisibility() == View.VISIBLE) {
+        if (findBar.getVisibility() == View.VISIBLE) {
             closeFindBar();
         } else if (cancelLoad()) {
             return;
@@ -1319,7 +983,7 @@ public final class MainActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (editorInput == null && !loading
+        if (!loading
             && (keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_PAGE_DOWN)) {
             if (event.getRepeatCount() == 0) {
                 requestPageTurn(keyCode == KeyEvent.KEYCODE_PAGE_UP ? -1 : 1);
@@ -1334,14 +998,13 @@ public final class MainActivity extends Activity {
         destroyed = true;
         visible = false;
         if (controlsDialog != null) controlsDialog.dismiss();
-        dismissEditor();
         main.removeCallbacksAndMessages(null);
         commands.clear();
         final RendererProcess active = renderer;
         if (active != null) {
             worker.execute(() -> {
                 try {
-                    active.command("quit", frame -> {});
+                    active.command("quit");
                 } catch (IOException ignored) {
                     // The renderer may already have exited from its own menu.
                 } finally {
@@ -1371,7 +1034,6 @@ public final class MainActivity extends Activity {
 
         private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final Paint pressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint progressPaint = new Paint();
         private final RectF destination = new RectF();
         private final GestureDetector detector;
         private final OverScroller scroller;
@@ -1380,7 +1042,6 @@ public final class MainActivity extends Activity {
         private final Runnable endPress = this::clearPress;
         private List<RendererProcess.Control> controls = Collections.emptyList();
         private RectF pressed;
-        private int progress = -1;
         private boolean grayscale;
         private Bitmap bitmap;
         private float scale = 1;
@@ -1532,11 +1193,6 @@ public final class MainActivity extends Activity {
             controls = next == null ? Collections.<RendererProcess.Control>emptyList() : next;
         }
 
-        void setLoadProgress(int value) {
-            progress = value;
-            invalidate();
-        }
-
         void setGrayscale(boolean enabled) {
             grayscale = enabled;
             updateColorFilter();
@@ -1566,7 +1222,6 @@ public final class MainActivity extends Activity {
         protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
             super.onSizeChanged(width, height, oldWidth, oldHeight);
             fitBitmap();
-            positionAddressEditor();
             updateViewport(width, height);
             updatePageTurnButtons();
             fitFindBar();
@@ -1588,15 +1243,6 @@ public final class MainActivity extends Activity {
             super.onDraw(canvas);
             if (bitmap != null) {
                 canvas.drawBitmap(bitmap, null, destination, paint);
-                if (progress >= 0) {
-                    float bottom = destination.top + ADDRESS_BAR_HEIGHT * scale;
-                    float top = Math.max(destination.top, bottom - dp(6));
-                    progressPaint.setColor(themeColor(0xffc8c8c8));
-                    canvas.drawRect(destination.left, top, destination.right, bottom, progressPaint);
-                    progressPaint.setColor(themeColor(KINDLE_INK));
-                    float fill = destination.left + destination.width() * Math.min(progress, 100) / 100f;
-                    canvas.drawRect(destination.left, top, fill, bottom, progressPaint);
-                }
             }
             if (pressed != null) {
                 float radius = Math.min(dp(14), pressed.height() / 2);
@@ -1716,13 +1362,6 @@ public final class MainActivity extends Activity {
             int x = (int) ((event.getX() - destination.left) / scale);
             int y = (int) ((event.getY() - destination.top) / scale);
             enqueue(command + " " + x + " " + y);
-        }
-
-        private void tapAtScreen(float x, float y) {
-            if (!destination.contains(x, y)) return;
-            int pageX = (int) ((x - destination.left) / scale);
-            int pageY = (int) ((y - destination.top) / scale);
-            enqueue("tap " + pageX + " " + pageY);
         }
 
         private RectF mapFromBitmap(RectF box) {

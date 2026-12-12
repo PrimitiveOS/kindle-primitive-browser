@@ -54,7 +54,6 @@ final class RendererProcess {
         /** A tap is still being answered by the page: poll again soon. */
         final boolean busy;
         final String error;
-        final EditorInput input;
         final boolean complete;
         final int progress;
         final List<Control> controls;
@@ -76,8 +75,6 @@ final class RendererProcess {
             typing = metadata.optBoolean("typing");
             busy = metadata.optBoolean("busy");
             error = metadata.isNull("error") ? "" : metadata.optString("error", "");
-            JSONObject editor = metadata.optJSONObject("input");
-            input = editor == null ? null : new EditorInput(editor);
             complete = metadata.optBoolean("complete", true);
             progress = metadata.optInt("progress");
             JSONArray targets = metadata.optJSONArray("controls");
@@ -127,23 +124,6 @@ final class RendererProcess {
             (float) (box.optDouble(1) + box.optDouble(3)));
     }
 
-    static final class EditorInput {
-        final String text;
-        final String kind;
-        final boolean password;
-        final boolean multiline;
-        final RectF bounds;
-
-        EditorInput(JSONObject metadata) {
-            text = metadata.optString("text", "");
-            kind = metadata.optString("kind", "form");
-            password = metadata.optBoolean("password");
-            multiline = metadata.optBoolean("multiline");
-            JSONArray box = metadata.optJSONArray("bounds");
-            bounds = box == null ? null : RendererProcess.bounds(box);
-        }
-    }
-
     static boolean fitsCommand(String command) {
         return command.getBytes(UTF_8).length <= MAX_COMMAND_BYTES - 12
             && command.indexOf('\r') < 0 && command.indexOf('\n') < 0;
@@ -161,9 +141,6 @@ final class RendererProcess {
     private int nextCommand;
     private byte[] bitmapBytes = new byte[0];
 
-    interface Progress {
-        void update(Frame frame);
-    }
 
     RendererProcess(Context context) throws IOException {
         File executable = new File(context.getApplicationInfo().nativeLibraryDir, "libprai_renderer.so");
@@ -195,7 +172,7 @@ final class RendererProcess {
         diagnostics.start();
     }
 
-    Frame command(String command, Progress progress) throws IOException {
+    Frame command(String command) throws IOException {
         int sequence = ++nextCommand;
         String line = sequence + " " + command;
         if (!fitsCommand(command)) {
@@ -215,7 +192,6 @@ final class RendererProcess {
                 if (frame.complete) {
                     return frame;
                 }
-                progress.update(frame);
             }
         } catch (JSONException error) {
             throw new IOException("Invalid renderer metadata", error);
