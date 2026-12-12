@@ -209,6 +209,7 @@ fn respond(
     output: &mut impl Write,
     renderer: Option<&Renderer>,
     update: Result<Option<Update>, &'static str>,
+    menu: bool,
 ) -> io::Result<()> {
     let error = update.as_ref().err().copied();
     let update = update.ok().flatten();
@@ -234,6 +235,7 @@ fn respond(
         "error": error,
         "typing": typing,
         "progress": progress,
+        "menu": menu,
         "busy": browser.is_some_and(Browser::busy),
         "controls": renderer
             .filter(|r| r.browser.host_ui() && r.browser.bars_visible())
@@ -282,6 +284,7 @@ fn main() -> io::Result<()> {
                 &mut output,
                 renderer.as_ref(),
                 Err("Incomplete or oversized command"),
+                false,
             );
         }
         let line = line.trim();
@@ -324,7 +327,8 @@ fn main() -> io::Result<()> {
         };
         let dispatched = started.elapsed();
         let had_frame = matches!(&update, Ok(Some(_)));
-        respond(&mut output, renderer.as_ref(), update)?;
+        let menu = renderer.as_mut().is_some_and(|r| r.browser.take_menu_request());
+        respond(&mut output, renderer.as_ref(), update, menu)?;
         // Timing for troubleshooting the Android responsiveness: command, time to compute, time to reply.
         eprintln!("[cmd] {command} compute={:?} reply={:?} frame={had_frame}", dispatched, started.elapsed() - dispatched);
         if command == "quit" || renderer.as_ref().is_some_and(|r| r.browser.exit_requested()) {

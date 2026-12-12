@@ -111,6 +111,8 @@ pub struct Browser {
     find_entry: bool,
     /// The host edits text with its own keyboard (see platform.rs).
     platform_text: bool,
+    /// The host should show its native menu (Android): set when the menu bar button is tapped.
+    menu_requested: bool,
     /// Taps sent to the page that it has not answered yet, oldest first (see input.rs).
     pending_taps: Vec<u64>,
     /// When the open sheet appeared: a tap in the first moments after is the one that opened it, not a choice.
@@ -216,6 +218,7 @@ impl Browser {
             pushed_states: std::collections::HashMap::new(),
             find_entry: false,
             platform_text: cfg!(feature = "android-ui"),
+            menu_requested: false,
             pending_taps: Vec::new(),
             sheet_opened_at: None,
             find_query: String::new(),

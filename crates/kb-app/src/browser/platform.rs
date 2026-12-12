@@ -32,6 +32,11 @@ impl Browser {
         true
     }
 
+    /// Whether the host should show its native menu now (and clears the request).
+    pub fn take_menu_request(&mut self) -> bool {
+        std::mem::take(&mut self.menu_requested)
+    }
+
     /// Whether the browser is still working on the screen (a tap or a load to answer, or a page being painted).
     /// The host polls faster while this holds, so the page shows its progress as it arrives.
     pub fn busy(&self) -> bool {

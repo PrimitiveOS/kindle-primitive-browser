@@ -53,6 +53,8 @@ final class RendererProcess {
         final boolean typing;
         /** A tap is still being answered by the page: poll again soon. */
         final boolean busy;
+        /** The browser asked for its menu: the host shows the native one. */
+        final boolean menu;
         final String error;
         final boolean complete;
         final int progress;
@@ -74,6 +76,7 @@ final class RendererProcess {
             exit = metadata.optBoolean("exit");
             typing = metadata.optBoolean("typing");
             busy = metadata.optBoolean("busy");
+            menu = metadata.optBoolean("menu");
             error = metadata.isNull("error") ? "" : metadata.optString("error", "");
             complete = metadata.optBoolean("complete", true);
             progress = metadata.optInt("progress");

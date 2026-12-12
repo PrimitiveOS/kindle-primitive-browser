@@ -673,6 +673,10 @@ impl Browser {
     }
 
     pub(super) fn show_sheet(&mut self, sheet: Sheet) {
+        if self.platform_text && sheet == Sheet::Menu {
+            self.menu_requested = true;
+            return;
+        }
         self.sheet = Some(sheet);
         self.sheet_opened_at = Some(std::time::Instant::now());
         self.touch_chrome(self.height - MENU_H, self.height, Wave::Text);

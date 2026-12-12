@@ -530,6 +530,9 @@ public final class MainActivity extends Activity {
             fitFindBar();
         }
         updateTyping(frame.typing);
+        if (frame.menu && controlsDialog == null) {
+            showBrowserMenu();
+        }
         updatePageTurnButtons();
         drain();
         schedulePoll();
@@ -1132,19 +1135,8 @@ public final class MainActivity extends Activity {
                 public boolean onSingleTapUp(MotionEvent event) {
                     if (!interruptedFling && destination.contains(event.getX(), event.getY())) {
                         performClick();
-                        RendererProcess.Control control = controlAt(event.getX(), event.getY());
-                        String name = control == null ? "" : control.name;
-                        if (name.equals("menu")) {
-                            showBrowserMenu();
-                        } else if (loading && name.equals("back")) {
-                            cancelLoad();
-                        } else if (loading && (name.equals("address") || name.equals("reload"))) {
-                            cancelLoad();
-                            enqueue(name.equals("address") ? "action addr" : "reload");
-                        } else {
-                            // Taps during a load go to the renderer, which answers them on its own threads.
-                            sendPoint("tap", event);
-                        }
+                        // Every tap goes to the renderer, which answers the bars and the page on its own threads.
+                        sendPoint("tap", event);
                     }
                     return true;
                 }
