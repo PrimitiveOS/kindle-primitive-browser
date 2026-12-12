@@ -230,6 +230,17 @@ run dom_apis "open $BASE/dom.html
 text #res
 quit" "byClass:2" "cl:true" "data:main" "closest:box"
 
+# The page width: a page sees the width the reader chose. Medium (600) is the default; Desktop (1024) makes the
+# min-width:1024px rules of a wide site apply, which is how a site shows its side panels.
+run page_width_default_is_medium "open $BASE/page_width.html
+text #out
+quit" "width=600;desktop=false"
+
+run page_width_desktop_applies_wide_rules "open $BASE/page_width.html
+action width:1024
+text #out
+quit" "[ui] action kb:width:1024" "width=1024;desktop=true"
+
 run js_platform_apis "open $BASE/apis.html
 text #out
 quit" "load fired" "abort:true" "uuid:36" "url:example.org/a/b:two" "b64:aGk=/hi"

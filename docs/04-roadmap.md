@@ -2,7 +2,8 @@
 
 Updated: 2026-12-12. Latest release **v0.4.0** (2026-12-12). This repository is the only home of the browser:
 the Android port (`prai-android-brower`) is retired, and its roadmap, including the Android YouTube plan, stays
-at `origin/android-port`, `docs/04-roadmap.md`. YouTube and video are out of scope for the Kindle.
+at `origin/android-port`, `docs/04-roadmap.md`. YouTube and video are out of scope for the Kindle. The YouTube app is
+its own project now: `prai-youtube-android` (2026-12-12), inspired by notPipe.
 
 ## Product goal
 
@@ -10,6 +11,10 @@ Make the Oasis 3 useful for daily web browsing: open an address or search, follo
 fill ordinary forms, read comfortably, keep a place across navigation, and recover from
 failures. The complete experience runs on the Kindle. General-purpose web compatibility
 is the long-term direction; the current QuickJS bridge supports a subset of browser APIs.
+
+Narrowed goal, confirmed 2026-12-12: the browser renders modern sites for reading and navigation. Its reference
+test is truyendich.space: the done bar is the sidebar hydrating with no React 418. YouTube is out of this goal (see
+`prai-youtube-android`).
 
 Progress is measured by user tasks, reproducible fixtures, and device evidence. A desktop
 pass does not prove touch accuracy, e-ink quality, memory use, or speed on the Kindle.
@@ -35,6 +40,39 @@ refresh modes; the D-5 to D-13 checklist and memory and latency figures are stil
 - Evidence (2026-12-12): the merged build ran on the Oasis 3 over SSH and rendered a Vietnamese page in Night
   mode with correct diacritics; the Android port ran on an HTC One Max (API 21) and rendered the same article.
   Desktop regression: 83 scenarios; unit tests: 97.
+
+## Site compatibility (validated 2026-12-12)
+
+Evidence and reproduction: [docs/validation/README.md](validation/README.md).
+
+- **Page width.** Desktop (1024 CSS px) is the widest width. The sidebar on wide sites appears from that width;
+  before, the widest was 800 and the sidebar could never show. Medium stays the default. Done in the unreleased
+  changes, tested in the simulator on truyendich.space.
+- **YouTube scope (narrowed 2026-12-12).** YouTube is no longer a goal of this browser. The YouTube app (feed,
+  catalog, playback) is a separate project, `prai-youtube-android`, built from notPipe's approach (API feeds, not
+  YouTube's web app). The browser has no YouTube module and no video. Its reference test for modern sites is
+  truyendich.space; the generic web fixes stay in scope.
+- **Status after this round** (simulator; the Oasis check is still to do):
+  1. Comment markers: done. The React streaming error on truyendich.space is gone.
+  2. Missing APIs: done for the errors the two sites raised (see `docs/validation/README.md`). The 2D canvas is a stub
+     and Range has no geometry.
+  3. Custom elements and shadow DOM: done with lifecycle callbacks; shadow DOM is flattened, not composed.
+  4. Script budget: open. A 20 s budget is used up by the page's own timers on truyendich.space, so the budget is
+     not the whole cause. Dynamic script loading is in, but youtube.com's page module still does not load.
+  5. Open: youtube.com's page manager is never created (its registration is a legacy element that is stamped from
+     a template); truyendich.space's sidebar data never loads.
+  Memory: the JavaScript heap is now 96 MB (the 11 MB YouTube bundle needs it), and the simulator peaks near 380 MB.
+  The Oasis (512 MB) has to be measured before this is kept.
+- **Blockers, in order** (each is checked by the simulator on the two sites, then on the Oasis):
+  1. DOM comment markers kept, with working `previousSibling` and `nextSibling`. The site's React streaming
+     script fails without them.
+  2. Missing APIs: `MessageChannel`, `performance` navigation timing, `WeakRef`, `visualViewport`, minimal `Intl`.
+     YouTube fails on these.
+  3. `customElements` and `attachShadow`. YouTube's UI is made of web components.
+  4. The 3 s script budget. Webpack on truyendich.space is interrupted by it. Raise the budget for page-load
+     scripts only, after measuring on the Oasis.
+  5. Then fetch streaming, dynamic script loading (Next.js loads route chunks at runtime), DOM Range and
+     traversal reuse, as listed under "Next" below.
 
 ## Next: web platform gaps (in order)
 

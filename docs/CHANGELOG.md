@@ -6,6 +6,57 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Web platform for modern sites, checked on truyendich.space and youtube.com in the simulator:
+  - DOM comments are kept: child lists, `previousSibling`, `data`, `createComment`, `cloneNode`. React's streaming
+    boundaries need them.
+  - `MessageChannel` (messages are tasks), `performance` navigation timing, `WeakRef`, `visualViewport`, a small
+    `Intl`, `Document`, `Window`, `DocumentFragment`, `ShadowRoot`, `HTMLSlotElement`, `CDATASection`.
+  - Custom elements: `customElements.define`, upgrade of existing elements, `connectedCallback`,
+    `disconnectedCallback`, `attributeChangedCallback`, `whenDefined`. `attachShadow` flattens the shadow tree into
+    its host (slots show the light children in order; no full composition).
+  - Dynamic scripts: a `<script>` a page inserts runs once fetched, with `load` or `error`.
+  - `TreeWalker`, `NodeIterator`, `NodeFilter`; a DOM `Range` (boundaries, clone, delete, fragments; rectangles are zero).
+  - Legacy and UI events (`createEvent`, `initEvent`, `MouseEvent`, `KeyboardEvent`, `AnimationEvent`, ...); a 2D
+    canvas context that accepts drawing calls and draws nothing; template `content`.
+  - Scripts up to 16 MB; the JavaScript heap is 256 MB (a 9.7 MB app module needs it to compile; see the
+    validation notes on the device budget); `KB_JS_BUDGET_MS` sets the time budget for measuring.
+- A Desktop page width (1024 CSS px) beside Narrow, Medium and Wide. Sites with side panels show them at this
+  width. Medium stays the default. Simulator scenarios: `page_width_default_is_medium`,
+  `page_width_desktop_applies_wide_rules`.
+- Validation screenshots and logs for truyendich.space and youtube.com in `docs/validation/`.
+
+### Changed
+
+- The browser's goal is narrowed: YouTube is no longer a goal. Its evidence moved to `prai-youtube-android`. The
+  reference test for modern sites is truyendich.space.
+- The Display sheet's page width note describes Desktop.
+- A page's load runs its tasks in slices until the page is idle, within a 10 s load cap. Timers due within 6 s of
+  the page's clock run during load, so a loader that waits a few seconds still starts.
+- A script inserted by a page runs in a task of its own. A run cut short by the budget no longer strands the
+  scripts queued behind it.
+
+### Fixed
+
+- Work a page queues during a click, an event or an observer callback runs before that host call returns: scripts
+  (a lazy chunk) and due timers (React's follow-up work). Before, that work waited for a load loop that had ended, so
+  a chunk loaded by a click never ran and components stayed as their fallbacks (truyendich's card rows).
+- Dynamic scripts queued together run in one task, in order; a run no longer stops when a script fails.
+- A parsed `<template>` in the page keeps its contents where the parser put them: `content`, `innerHTML` and stamping
+  (`importNode`, `cloneNode`, insertion) all work on them.
+- `hasAttribute` reported every absent attribute as present (a native read gives `undefined`, not `null`).
+- `TextDecoder` decodes streamed UTF-8: a character split across chunks is kept until it completes. Its
+  `encoding` reads `utf-8`.
+- Fragment insertion moves comment nodes as well as elements.
+- Fetches that panic are reported as failed, not dropped.
+- `document.scripts`, `images`, `links`, `forms` and `embeds` exist; `window.frames` is the window and
+  `window.opener` is `null`.
+- Dynamic scripts that are JSON or templates (`type="application/ld+json"`) are not evaluated.
+- Intersection observers report targets that overlap the viewport, and re-check after layout and scrolling.
+  Link prefetching no longer fires for every link on a page.
+- Error messages show their name and message; unhandled promise rejections are reported.
+
 ## [0.4.0] - 2026-12-12
 
 This release joins the `feature/system-layer` line (device builds 0.2.19 to 0.2.22, not tagged) with `main`'s

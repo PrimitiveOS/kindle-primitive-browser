@@ -128,6 +128,18 @@ fn main() -> io::Result<()> {
                 let dir: i32 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(1);
                 timed("tabstep", &mut b, &out, |b| b.tab_step(dir));
             }
+            "js" => {
+                // Debug: evaluate a script expression in the page and print the result.
+                let code = parts.collect::<Vec<_>>().join(" ");
+                eprintln!("[js-eval] {}", b.eval_in_page(&code));
+            }
+            "box" => {
+                // Debug: the layout boxes of the elements matching a selector (x, y, width, height, class).
+                let sel = parts.collect::<Vec<_>>().join(" ");
+                for (x, y, w, h, class) in b.boxes_in_page(&sel).iter().take(40) {
+                    eprintln!("[box] {sel}: x={x:.0} y={y:.0} w={w:.0} h={h:.0} class={}", class.chars().take(70).collect::<String>());
+                }
+            }
             "count" => {
                 // Debug: how many elements match a selector on the current page.
                 let sel = parts.collect::<Vec<_>>().join(" ");

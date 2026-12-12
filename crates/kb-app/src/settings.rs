@@ -3,7 +3,7 @@
 
 use crate::storage::{data_file, read_pairs, write_pairs};
 
-pub const PAGE_WIDTHS: [u32; 3] = [412, 600, 800];
+pub const PAGE_WIDTHS: [u32; 4] = [412, 600, 800, 1024];
 
 pub(crate) const DEFAULT_PAGE_WIDTH: u32 = 600;
 
@@ -13,6 +13,7 @@ pub fn width_name(width: u32) -> &'static str {
     match width {
         412 => "Narrow",
         800 => "Wide",
+        1024 => "Desktop",
         _ => "Medium",
     }
 }
