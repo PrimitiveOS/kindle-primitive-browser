@@ -243,10 +243,10 @@ fn respond(
         "findQuery": find_query,
         "findIndex": find_index,
         "findCount": find_count,
-        "images": true,
-        "textSize": 100,
-        "reader": false,
-        "marked": false,
+        "images": browser.map_or(true, Browser::images_on),
+        "textSize": browser.map_or(100, Browser::text_pct),
+        "reader": browser.is_some_and(Browser::reading_view),
+        "marked": browser.is_some_and(Browser::bookmarked),
     });
     send(output, metadata, update.as_ref())
 }

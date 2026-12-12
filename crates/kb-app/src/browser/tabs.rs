@@ -53,6 +53,10 @@ impl Browser {
         self.host.ask(|slots| slots.page = None);
         self.forget_previous();
         self.page_url.clear();
+        // A paint or prefetch of the previous tab must not land on this tab's screen.
+        self.paint = None;
+        self.prefetch = None;
+        self.page_changed();
         // The HTML on screen belonged to the previous tab. Clear it so a load that is cancelled
         // leaves nothing to save or reflow under this tab's address.
         self.source.clear();

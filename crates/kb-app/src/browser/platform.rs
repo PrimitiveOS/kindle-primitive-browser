@@ -4,6 +4,23 @@
 use super::Browser;
 
 impl Browser {
+    /// The display state the host's menu shows: images on, reading view, bookmarked, text size.
+    pub fn images_on(&self) -> bool {
+        self.settings.images
+    }
+
+    pub fn reading_view(&self) -> bool {
+        self.reader
+    }
+
+    pub fn bookmarked(&self) -> bool {
+        self.bookmarks.iter().any(|(u, _)| *u == self.url)
+    }
+
+    pub fn text_pct(&self) -> u32 {
+        self.settings.text_pct
+    }
+
     /// Set the text size (a percent from `TEXT_STEPS`) and reflow the page. The host's Display sheet sends it.
     pub fn set_text_size(&mut self, pct: u32) -> bool {
         if !crate::settings::TEXT_STEPS.contains(&pct) || pct == self.settings.text_pct {
@@ -15,9 +32,10 @@ impl Browser {
         true
     }
 
-    /// Whether a tap is still waiting for the page's answer.
+    /// Whether the browser is still working on the screen (a tap or a load to answer, or a page being painted).
+    /// The host polls faster while this holds, so the page shows its progress as it arrives.
     pub fn busy(&self) -> bool {
-        !self.pending_taps.is_empty()
+        !self.pending_taps.is_empty() || self.load_percent() >= 0 || self.paint.is_some()
     }
 
     /// Whether frames leave in color (RGB565, two bytes a pixel): the Android build. The Kindle is gray.
