@@ -6,5 +6,6 @@ license.workspace = true
 
 [dependencies]
 kb-app = { path = "../kb-app" }
+kb-platform = { path = "../kb-platform" }
 libc.workspace = true
 primitive-quick = { path = "../../tools/crates/primitive-quick" }

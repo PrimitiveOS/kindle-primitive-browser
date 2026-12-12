@@ -1,5 +1,5 @@
 //! Persistent state on the device's flash: cookies and a size-capped HTTP cache.
-//! Everything lives under `$KB_DATA` (default `/mnt/us/browser/data`).
+//! Everything lives under the platform's data folder (see `kb-platform`).
 
 use std::{
     fs,
@@ -13,9 +13,7 @@ use crate::Fetched;
 const CACHE_BUDGET: u64 = 200 * 1024 * 1024;
 
 pub fn data_dir() -> PathBuf {
-    std::env::var("KB_DATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/mnt/us/browser/data"))
+    kb_platform::data_dir()
 }
 
 pub fn cookies_path() -> PathBuf {

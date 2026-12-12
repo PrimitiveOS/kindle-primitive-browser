@@ -41,6 +41,7 @@ pub fn icon(name: &str, size: u32) -> String {
         "trash" => r#"<path d="M5 7 H19 M9 7 V5 H15 V7 M7 7 L8 20 H16 L17 7"/>"#,
         "exit" => r#"<path d="M14 5 H19 V19 H14"/><path d="M4 12 H15 M11 8 L15 12 L11 16"/>"#,
         "newtab" => r#"<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M12 9 V15 M9 12 H15"/>"#,
+        "find" => r#"<circle cx="10.5" cy="10.5" r="5.5"/><path d="M14.5 14.5 L20 20"/>"#,
         "check" => r#"<path d="M5 12.5 L10 17 L19 7"/>"#,
         "image" => r#"<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M5 17 L10 13 L13 16 L15 14 L19 18"/>"#,
         "sun" => r#"<circle cx="12" cy="12" r="4"/><path d="M12 2 V5 M12 19 V22 M2 12 H5 M19 12 H22 M4.9 4.9 L7 7 M17 17 L19.1 19.1 M4.9 19.1 L7 17 M17 7 L19.1 4.9"/>"#,
@@ -264,6 +265,7 @@ pub fn display(
     width: u32,
     night: Option<bool>,
     scripts: Option<bool>,
+    refresh: Option<&crate::device::RefreshModes>,
     page_wave: &str,
     ui_wave: &str,
     flash_on_load: bool,
@@ -286,16 +288,24 @@ pub fn display(
         ),
         None => String::new(),
     };
-    let page_waves: String = crate::settings::PAGE_WAVES
-        .iter()
-        .map(|w| seg(&format!("kb:wave:page:{w}"), w, *w == page_wave))
-        .collect();
-    let ui_waves: String = crate::settings::UI_WAVES
-        .iter()
-        .map(|w| seg(&format!("kb:wave:ui:{w}"), w, *w == ui_wave))
-        .collect();
-    let refresh = format!(
-        r#"<div class="section">SCREEN REFRESH</div><div class="seg"><a class="segbtn" href="kb:refresh">Refresh screen now</a>{on}{off}</div><div class="note">Page turns use the page waveform. AUTO is what the Kindle's reader sends: partial updates, with the driver choosing the waveform. GC16 is partial with full-quality phases; REAGL is for text; DU is fastest. Changes apply after a page turn or a restart.</div>"#,
+    // The refresh choices belong to the device's panel: a device without waveforms shows no refresh section.
+    let (page_waves, ui_waves) = match refresh {
+        Some(modes) => (
+            modes.page.iter().map(|w| seg(&format!("kb:wave:page:{w}"), w, w == page_wave)).collect::<String>(),
+            modes.ui.iter().map(|w| seg(&format!("kb:wave:ui:{w}"), w, w == ui_wave)).collect::<String>(),
+        ),
+        None => (String::new(), String::new()),
+    };
+    let waves_section = if refresh.is_some() {
+        format!(
+            r#"<div class="section">PAGE REFRESH</div><div class="seg">{page_waves}</div><div class="section">BARS AND TAPS REFRESH</div><div class="seg">{ui_waves}</div>"#
+        )
+    } else {
+        String::new()
+    };
+    let refresh_note = refresh.map(|modes| crate::esc(&modes.note)).unwrap_or_default();
+    let refresh_screen = format!(
+        r#"<div class="section">SCREEN REFRESH</div><div class="seg"><a class="segbtn" href="kb:refresh">Refresh screen now</a>{on}{off}</div><div class="note">{refresh_note}</div>"#,
         on = seg("kb:wave:flash:on", "Flash on new page", flash_on_load),
         off = seg("kb:wave:flash:off", "No flash on new page", !flash_on_load),
     );
@@ -321,7 +331,7 @@ pub fn display(
 <div class="section">PAGE WIDTH</div>
 <div class="seg">{widths}</div>
 <div class="note">Narrow suits phone layouts. Medium fits this screen. Wide shows more text per line.</div>
-{theme}{site}<div class="section">PAGE REFRESH</div><div class="seg">{page_waves}</div><div class="section">BARS AND TAPS REFRESH</div><div class="seg">{ui_waves}</div>{solid}{lines}{refresh}{dither}</div>"#,
+{theme}{site}{waves_section}{solid}{lines}{screen_refresh}{dither}</div>"#,
         theme = match night {
             Some(night) => format!(
                 "<div class=\"section\">THEME</div>\n<div class=\"seg\">{}{}</div>",
@@ -331,9 +341,8 @@ pub fn display(
             None => String::new(),
         },
         site = site,
-        page_waves = page_waves,
-        ui_waves = ui_waves,
-        refresh = refresh,
+        waves_section = waves_section,
+        screen_refresh = if refresh.is_some() { refresh_screen } else { String::new() },
         dither = dither,
         solid = solid,
         lines = lines,

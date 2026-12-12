@@ -6,6 +6,7 @@
 //! `fetch` is synchronous under a Promise. Not implemented: `innerHTML` reads,
 //! `document.write`, modules and imports, WebSockets, XHR.
 
+mod crypto;
 mod storage;
 use std::{
     cell::{Cell, RefCell},
@@ -64,7 +65,7 @@ impl Js {
         let nav: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let url_change: Rc<RefCell<Vec<(String, bool, String)>>> = Rc::new(RefCell::new(Vec::new()));
         ctx.with(|ctx| -> rquickjs::Result<()> {
-            install_natives(&ctx, doc, http, nav.clone(), url_change.clone())?;
+            install_natives(&ctx, doc, http, nav.clone(), url_change.clone(), url.as_str())?;
             ctx.globals().set("__kbUrl", url)?;
             ctx.globals().set("__kbCssWidth", width)?;
             ctx.globals().set("__kbCssHeight", height)?;
@@ -92,11 +93,64 @@ impl Js {
         self.deadline.set(Instant::now() + SLICE);
         self.ctx.with(|ctx| {
             // Pages wait for DOMContentLoaded/load before finishing their setup.
-            if let Err(e) = ctx.eval::<i32, _>("(typeof __fireLoadEvents === 'function' && __fireLoadEvents(), __kb.runTimers())") {
-                report(&ctx, "timers", &e.to_string());
+            if let Err(error) = ctx.eval::<(), _>("typeof __fireLoadEvents === 'function' && __fireLoadEvents()") {
+                report(&ctx, "load events", &error.to_string());
             }
         });
         self.drain_jobs();
+        self.run_due_timers();
+    }
+
+    /// Call the ResizeObserver callbacks whose boxes changed since they were last delivered. Returns true
+    /// when a callback ran (the page may have changed, so the caller lays out again).
+    pub fn deliver_resize_observers(&self) -> bool {
+        self.deadline.set(Instant::now() + SLICE);
+        let delivered = self.ctx.with(|ctx| match ctx.eval::<bool, _>("__kb.deliverResizeObservers()") {
+            Ok(delivered) => delivered,
+            Err(error) => {
+                report(&ctx, "ResizeObserver", &error.to_string());
+                false
+            }
+        });
+        self.drain_jobs();
+        delivered
+    }
+
+    /// Run due timers one at a time within the slice. A timer is a task of its own: promise jobs it
+    /// queued run before the next timer, and a timer cancelled by one of them does not run.
+    fn run_due_timers(&self) -> bool {
+        const LIMIT: usize = 500;
+        let mut changed = false;
+        self.ctx.with(|ctx| {
+            let runner = ctx
+                .globals()
+                .get::<_, Object>("__kb")
+                .and_then(|api| api.get::<_, Function>("runTimer"));
+            let run_timer = match runner {
+                Ok(run_timer) => run_timer,
+                Err(error) => {
+                    report(&ctx, "timers", &error.to_string());
+                    return;
+                }
+            };
+            for completed in 0..=LIMIT {
+                while Instant::now() < self.deadline.get() && ctx.execute_pending_job() {
+                    changed = true;
+                }
+                if completed == LIMIT || Instant::now() >= self.deadline.get() {
+                    break;
+                }
+                match run_timer.call::<_, bool>(()) {
+                    Ok(true) => changed = true,
+                    Ok(false) => break,
+                    Err(error) => {
+                        report(&ctx, "timer", &error.to_string());
+                        break;
+                    }
+                }
+            }
+        });
+        changed
     }
 
     /// Make `node` the script that is running (`document.currentScript`), or none when `None`.
@@ -256,8 +310,9 @@ fn attr_name(local: &str) -> QualName {
     QualName::new(None, Namespace::from(""), LocalName::from(local))
 }
 
-fn install_natives(ctx: &Ctx<'_>, doc: Doc, http: HttpGet, nav: Rc<RefCell<Option<String>>>, url_change: Rc<RefCell<Vec<(String, bool, String)>>>) -> rquickjs::Result<()> {
+fn install_natives(ctx: &Ctx<'_>, doc: Doc, http: HttpGet, nav: Rc<RefCell<Option<String>>>, url_change: Rc<RefCell<Vec<(String, bool, String)>>>, page_url: &str) -> rquickjs::Result<()> {
     let n = Object::new(ctx.clone())?;
+    crypto::install(ctx, &n, page_url)?;
     // setUrl(url, replace, stateJson): replace is true for replaceState and false for pushState.
     n.set("setUrl", Function::new(ctx.clone(), move |url: String, replace: bool, state: String| { url_change.borrow_mut().push((url, replace, state)); })?)?;
 
@@ -439,6 +494,34 @@ fn install_natives(ctx: &Ctx<'_>, doc: Doc, http: HttpGet, nav: Rc<RefCell<Optio
 
     // DOM node type: 1 element, 3 text.
     let d = doc.clone();
+    // Border-box and content-box sizes of each element after layout, in CSS pixels (unzoomed), as
+    // [padding left, padding top, content width, content height, border-box width, border-box height,
+    // vertical writing mode, zoom]. Elements without a box report zeros.
+    let layout_doc = doc.clone();
+    n.set("resizeBoxes", Function::new(ctx.clone(), move |ids: Vec<f64>| -> Vec<Vec<f64>> {
+        let doc = layout_doc.borrow();
+        ids.into_iter().map(|raw| {
+            let Some(id) = node_of(raw) else { return vec![0.0; 8] };
+            let Some(node) = doc.get_node(id).filter(|node| node.has_boxes() && !node.is_non_atomic_inline())
+                else { return vec![0.0; 8] };
+            let layout = node.unrounded_layout();
+            let width = layout.size.width - layout.border.left - layout.border.right
+                - layout.padding.left - layout.padding.right - layout.scrollbar_size.width;
+            let height = layout.size.height - layout.border.top - layout.border.bottom
+                - layout.padding.top - layout.padding.bottom - layout.scrollbar_size.height;
+            let (zoom, vertical) = node.primary_styles().map_or((1.0, false), |style| {
+                (style.effective_zoom.value(), style.writing_mode.is_vertical())
+            });
+            let css_px = |length: f32| f64::from(length / zoom);
+            vec![css_px(layout.padding.left), css_px(layout.padding.top), css_px(width.max(0.0)),
+                css_px(height.max(0.0)), css_px(layout.size.width), css_px(layout.size.height),
+                f64::from(u8::from(vertical)), f64::from(zoom)]
+        }).collect()
+    })?)?;
+
+    // The browser's User-Agent, as the platform sets it (the same one web requests send).
+    n.set("userAgent", Function::new(ctx.clone(), || -> String { kb_platform::user_agent() })?)?;
+
     n.set("nodeType", Function::new(ctx.clone(), move |id: f64| -> f64 {
         guarded(|| {
             let doc = d.borrow();

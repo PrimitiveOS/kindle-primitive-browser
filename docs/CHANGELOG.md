@@ -6,14 +6,33 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+Device builds 0.2.19 to 0.2.22 are part of this release; they were not tagged.
+
 ### Added
 
+- Web pages from the Android port, shared and checked on the computer (82 desktop scenarios pass):
+  - Timers run one at a time, and promise jobs run between them; a timer cancelled by a job does not run.
+    Timer callbacks get the window as `this`.
+  - Event-handler properties (`onclick`, `onload`, `onabort`, ...) take part in dispatch in registration order;
+    `{ once: true }` listeners on elements work; a handler that returns `false` cancels the default action.
+  - `ResizeObserver` reports content, border and device-pixel sizes after each layout (it was a no-op).
+  - Web Crypto: `getRandomValues` and `randomUUID` use the system's entropy (they used `Math.random`), and
+    `crypto.subtle.digest` (SHA-1, SHA-256, SHA-384, SHA-512) runs in secure contexts only.
+  - `classList` reads and writes the `class` attribute, so a page that overrides `className` does not break it.
+  - Custom elements keep their own `data` and `as` properties; only text nodes and links reflect them.
+  - Find: next and previous wrap through the same search.
+- `kb-platform`: the platform's settings (data folder, fonts, User-Agent). `scripts/check-layering.sh` keeps device
+  names out of the shared crates (§2.13).
 - Under Primitive Launcher the browser follows the system layer. The library entry declares `# Wake: redraw`, and
   the browser draws its whole screen again when the launcher asks (`SIGUSR1`). `Browser.sh` ignores the signal in
   its own shell.
 
 ### Changed
 
+- The Display sheet's screen refresh choices (page content, bars and taps, and the screen refresh with its note) come from the device. The Kindle offers the e-ink waveforms (AUTO, GC16, GL16, REAGL, DU); a device without an e-ink panel shows no refresh section. The shared code no longer names a waveform (§2.13).
+- The browser's User-Agent names the version (`PrimitiveBrowser/0.3.0`), and the Kindle's User-Agent keeps its Kindle name.
 - Under Primitive Launcher the whole browser, bars and pages, follows the system's light or dark mode, and the
   Display sheet has no Day and Night. Opened alone, Night works as before.
 - Under Primitive Launcher the swipe down from the top edge opens the launcher's quick settings. The browser's own

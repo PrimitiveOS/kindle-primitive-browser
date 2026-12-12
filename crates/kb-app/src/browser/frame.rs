@@ -195,9 +195,9 @@ impl Browser {
         }
     }
 
-    /// The e-ink waveforms the reader chose: (page content, bars and taps).
+    /// The refresh choices in use, as the device names them: (page content, bars and taps).
     pub fn wave_names(&self) -> (String, String) {
-        (self.settings.page_wave.clone(), self.settings.ui_wave.clone())
+        self.effective_waves()
     }
 
     /// Whether page turns are dithered in software (Display sheet).
@@ -440,19 +440,24 @@ impl Browser {
                 ),
                 Sheet::Tabs => ui::tabs(&tabs, self.active),
                 Sheet::Choice => ui::choice(&self.choice_title, &self.choice_options),
-                Sheet::Display => ui::display(
-                    self.settings.text_pct,
-                    self.settings.page_width,
-                    // Under Primitive Launcher the theme is the system's: no Day and Night here.
-                    self.system_dark.is_none().then_some(self.settings.night),
-                    (self.page_is_web).then(|| !crate::storage::scripts_off(&super::loading::host_of(&self.url))),
-                    &self.settings.page_wave,
-                    &self.settings.ui_wave,
-                    self.settings.flash_on_load,
-                    self.settings.page_dither,
-                    self.settings.solid_text,
-                    self.settings.book_lines,
-                ),
+                Sheet::Display => {
+                    let (page_wave, ui_wave) = self.effective_waves();
+                    let refresh_modes = self.refresh_modes();
+                    ui::display(
+                        self.settings.text_pct,
+                        self.settings.page_width,
+                        // Under Primitive Launcher the theme is the system's: no Day and Night here.
+                        self.system_dark.is_none().then_some(self.settings.night),
+                        (self.page_is_web).then(|| !crate::storage::scripts_off(&super::loading::host_of(&self.url))),
+                        refresh_modes.as_ref(),
+                        &page_wave,
+                        &ui_wave,
+                        self.settings.flash_on_load,
+                        self.settings.page_dither,
+                        self.settings.solid_text,
+                        self.settings.book_lines,
+                    )
+                }
             };
             let mut c =
                 self.render_layer(&html, "kb://chrome/", self.width, MENU_H - SHEET_TITLE_H);

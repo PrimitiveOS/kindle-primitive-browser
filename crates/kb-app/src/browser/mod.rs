@@ -221,6 +221,21 @@ impl Browser {
     }
 
     /// Install the device's controls (the Kindle driver does this); the panel then shows its values.
+    /// The refresh choices the device's panel offers, if it has one (see `RefreshModes`).
+    pub(crate) fn refresh_modes(&self) -> Option<crate::device::RefreshModes> {
+        self.device.refresh_modes()
+    }
+
+    /// The refresh choices in use: the reader's, or the device's default for a choice never made.
+    pub(crate) fn effective_waves(&self) -> (String, String) {
+        let (default_page, default_ui) = self
+            .refresh_modes()
+            .map(|modes| (modes.default_page, modes.default_ui))
+            .unwrap_or_default();
+        let pick = |chosen: &str, default: String| if chosen.is_empty() { default } else { chosen.to_string() };
+        (pick(&self.settings.page_wave, default_page), pick(&self.settings.ui_wave, default_ui))
+    }
+
     pub fn set_device(&mut self, mut device: Box<dyn DeviceControl>) {
         self.device_status = device.status();
         self.device = device;

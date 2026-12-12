@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kb_app::{encode_png, Browser, DeviceControl, DeviceStatus, Update};
+use kb_app::{encode_png, Browser, DeviceControl, DeviceStatus, RefreshModes, Update};
 
 /// A demo device for screenshots: a battery at 72%, Wi-Fi on, and a fixed clock. Turned on with
 /// `KB_DEMO_DEVICE=1`, so the quick settings panel shows what a Kindle shows. Changes are not kept.
@@ -40,6 +40,17 @@ impl DeviceControl for DemoDevice {
     fn set_brightness(&mut self, _level: u32) {}
     fn set_warmth(&mut self, _level: u32) {}
     fn set_wifi(&mut self, _on: bool) {}
+    /// The demo device has an e-ink panel, so the Display sheet shows the refresh choices a Kindle offers
+    /// (the same names as `kb-kindle`).
+    fn refresh_modes(&self) -> Option<RefreshModes> {
+        Some(RefreshModes {
+            page: ["AUTO", "GC16", "GL16", "REAGL", "DU"].map(str::to_string).to_vec(),
+            ui: ["DU", "GL16"].map(str::to_string).to_vec(),
+            default_page: "AUTO".to_string(),
+            default_ui: "DU".to_string(),
+            note: "Page turns use the page refresh. AUTO is the stock reader's choice: partial updates, with the driver choosing the waveform. GC16 is partial with full-quality phases; REAGL is for text; DU is fastest. Changes apply after a page turn or a restart.".to_string(),
+        })
+    }
 }
 
 const W: u32 = 1264;

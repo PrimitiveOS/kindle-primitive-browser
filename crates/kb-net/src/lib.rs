@@ -25,7 +25,6 @@ pub mod store;
 
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 
-const USER_AGENT: &str = "Mozilla/5.0 (Linux; Kindle; U) PrimitiveBrowser/0.1";
 
 #[derive(Debug, Clone)]
 pub struct Fetched {
@@ -56,7 +55,7 @@ fn agent() -> &'static ureq::Agent {
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_global(Some(Duration::from_secs(30)))
             .max_redirects(8)
-            .user_agent(USER_AGENT)
+            .user_agent(kb_platform::user_agent())
             .http_status_as_error(false)
             .build();
         let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), CachedResolver);

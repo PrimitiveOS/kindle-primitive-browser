@@ -43,6 +43,7 @@ and display drivers differ.
 
 | Crate | Kind | Responsibility | Direct dependencies |
 |---|---|---|---|
+| `kb-platform` | library | The platform's settings: data folder, font files, User-Agent. Set once by a device or driver; environment fallbacks (§2.13) | none |
 | `kb-net` | library | HTTP(S) fetch and POST, cookie jar, disk cache with size cap, tracker blocklist, sub-resource loader with image deferral | `blitz-traits`, `ureq` |
 | `kb-js` | library | QuickJS runtime per page; native DOM operations; prelude with browser APIs; time and memory limits | `blitz-dom`, `blitz-html`, `blitz-traits`, `rquickjs` |
 | `kb-engine` | library | One page: parse, run scripts, lay out, paint to gray, scroll, hit test, forms, reader view | `blitz-html`, `blitz-dom`, `blitz-paint`, `blitz-traits`, `anyrender_vello_cpu`, `parley`, `kb-net`, `kb-js`, `url` |
@@ -283,3 +284,31 @@ re-exports the API the drivers use. `Browser` is defined in `browser/mod.rs`; ea
 | `device.rs` | `DeviceControl` trait and `DeviceStatus`: the device-agnostic data behind the quick settings panel; `NoDevice` for the desktop |
 
 Each module starts with a `//!` line that states its job. Tests sit beside the code they check.
+
+## 2.13 Shared and device layers
+
+The browser has one shared core and two thin edges. The shared crates run the same on every target, and
+the edges supply what only one target has.
+
+| Layer | Crates | May name a device? |
+|---|---|---|
+| Shared core | `kb-platform` (settings), `kb-net`, `kb-js`, `kb-engine`, `kb-app` | No |
+| Device | `kb-kindle`: the display (FBInk), input (evdev), the Kindle's controls, the Kindle's paths, fonts and User-Agent (`platform.rs`) | Yes |
+| Driver | `kb-desktop`: stdin commands and PNG frames for the tests | Only through environment variables |
+
+The boundary is two things:
+
+- **Platform settings** (`kb-platform`): the data folder, the font files, the User-Agent and a name. The device
+  calls `kb_platform::configure` once, first thing in `main`. Without that call, the settings come from the
+  environment (`KB_DATA`, `KB_FONTS`), and the User-Agent says `PrimitiveBrowser` with the version. The shared
+  crates read the settings through `kb_platform`; none of them holds a device path.
+- **Device controls** (`kb-app/src/device.rs`): the `DeviceControl` trait for the frontlight, warmth, Wi-Fi,
+  battery, clock and system figures. The device implements it; `NoDevice` answers on the computer.
+
+`scripts/check-layering.sh` enforces the rule. It fails on a device path, a device API or the device's name in
+the code of a shared crate (comments are allowed). CI runs it. The rule has one documented exception: the
+Display sheet's refresh choices (AUTO, GC16, GL16, REAGL, DU) are the e-ink driver's waveform names. They are
+settings the user saves, so they keep their names on every target.
+
+To add a device, add a crate that calls `configure` and implements `DeviceControl`. Nothing in the shared crates
+changes.

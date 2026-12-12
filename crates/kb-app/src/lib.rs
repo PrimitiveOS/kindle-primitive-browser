@@ -20,7 +20,7 @@ mod ui;
 
 pub use addr::normalize;
 pub use brand::NAME as BROWSER_NAME;
-pub use device::{DeviceControl, DeviceStatus, NoDevice, LEVEL_MAX};
+pub use device::{DeviceControl, DeviceStatus, NoDevice, RefreshModes, LEVEL_MAX};
 pub use primitive_quick::Stats;
 pub use browser::{encode_png, Browser, Cancelled, Pump, Update, Wave};
 pub use layout::{kb_top, BOT_H, MENU_H, PROGRESS_H, QUICK_H, SHEET_TITLE_H, TOP_H};

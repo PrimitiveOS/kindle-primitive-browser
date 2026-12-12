@@ -18,6 +18,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Unit tests
         run: cargo test --workspace
+      - name: Layering (shared crates name no device)
+        run: sh scripts/check-layering.sh
       - name: Launcher checks (stub commands)
         run: sh scripts/launcher-stub-test.sh
 

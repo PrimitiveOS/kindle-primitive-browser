@@ -10,6 +10,22 @@
     let w = cache.get(id);
     if (!w) {
       w = new Element(id);
+      // Only text nodes have `data` (their text). Elements keep it free for application data, so a page can
+      // assign video.data = record to a custom element and read it back.
+      if (w.nodeType === 3) {
+        Object.defineProperty(w, 'data', {
+          configurable: true,
+          get() { return this.nodeValue ?? undefined; },
+          set(value) { this.nodeValue = value; },
+        });
+      } else if (w.nodeType === 1 && String(w.tagName).toUpperCase() === 'LINK') {
+        // A link's `as` reflects its attribute; other elements do not (a custom element's `as` is its own).
+        Object.defineProperty(w, 'as', {
+          configurable: true,
+          get() { return this.getAttribute('as') ?? ''; },
+          set(value) { this.setAttribute('as', String(value)); },
+        });
+      }
       cache.set(id, w);
     }
     return w;
@@ -68,10 +84,12 @@
       const id = this.__id;
       return new Proxy({}, {
         set(_t, k, v) {
-          N.setStyle(id, String(k).replace(/[A-Z]/g, (m) => '-' + m.toLowerCase()), String(v));
+          if (k === 'cssText') N.setAttr(id, 'style', String(v));
+          else N.setStyle(id, String(k).replace(/[A-Z]/g, (m) => '-' + m.toLowerCase()), String(v));
           return true;
         },
         get(_t, k) {
+          if (k === 'cssText') return N.getAttr(id, 'style') ?? '';
           if (k === 'setProperty') return (p, v) => N.setStyle(id, String(p), String(v));
           return undefined;
         },
@@ -103,14 +121,23 @@
     }
     querySelector(s) { return wrap(N.qs(String(s), this.__id)); }
     querySelectorAll(s) { return N.qsa(String(s), this.__id).map(wrap); }
-    addEventListener(type, fn) {
+    addEventListener(type, fn, opts) {
+      if (!fn) return;
       let m = listeners.get(this.__id);
       if (!m) { m = {}; listeners.set(this.__id, m); }
+      if (opts && opts.once) {
+        // A `once` listener removes itself before it runs; removeEventListener(type, fn) still finds it.
+        const el = this;
+        const once = function (ev) { el.removeEventListener(type, once); return invokeListener(fn, this, ev); };
+        once.original = fn;
+        (m[type] ||= []).push(once);
+        return;
+      }
       (m[type] ||= []).push(fn);
     }
     removeEventListener(type, fn) {
       const m = listeners.get(this.__id);
-      if (m && m[type]) m[type] = m[type].filter((f) => f !== fn);
+      if (m && m[type]) m[type] = m[type].filter((f) => f !== fn && f.original !== fn);
     }
     dispatchEvent(ev) { dispatchTo(this.__id, ev); return !ev.defaultPrevented; }
     // Layout queries: this browser does not run a layout the page can read, so these report zero
@@ -157,7 +184,6 @@
     get previousSibling() { const p = this.parentNode; if (!p) return null; const k = p.childNodes; const i = k.findIndex((x) => x.__id === this.__id); return i > 0 ? k[i - 1] : null; }
     get nodeValue() { return this.nodeType === 3 ? this.textContent : null; }
     set nodeValue(v) { if (this.nodeType === 3) this.textContent = String(v); }
-    get data() { return this.nodeType === 3 ? this.textContent : undefined; }
     get isConnected() { return globalThis.document.documentElement.contains(this); }
     hasChildNodes() { return this.childNodes.length > 0; }
     prepend(...nodes) { const first = this.firstChild; for (const n of nodes) this.insertBefore(typeof n === 'string' ? globalThis.document.createTextNode(n) : n, first); }
@@ -173,17 +199,36 @@
     get nextElementSibling() { return wrap(N.sibling(this.__id, 1)); }
     get previousElementSibling() { return wrap(N.sibling(this.__id, -1)); }
     get classList() {
-      const el = this;
-      const list = () => el.className.split(/\s+/).filter(Boolean);
-      const set = (arr) => { el.className = arr.join(' '); };
+      // The tokens come from the class attribute of the native DOM, so a page that overrides className
+      // does not change what the list reports or writes.
+      const element = this;
+      const value = () => N.getAttr(element.__id, 'class') ?? null;
+      const list = () => (value() ?? '').split(/[\t\n\f\r ]+/).filter(Boolean);
+      const set = (tokens) => {
+        const oldValue = value();
+        const next = tokens.join(' ');
+        if (next === (oldValue ?? '')) return;
+        N.setAttr(element.__id, 'class', next);
+        recordMutation({ type: 'attributes', target: element, attributeName: 'class', oldValue });
+      };
       return {
-        contains: (c) => list().includes(c),
-        add: (...cs) => { const l = list(); for (const c of cs) if (!l.includes(c)) l.push(c); set(l); },
-        remove: (...cs) => set(list().filter((x) => !cs.includes(x))),
-        toggle: (c, force) => { const has = list().includes(c); const want = force === undefined ? !has : !!force; if (want && !has) el.classList.add(c); if (!want && has) el.classList.remove(c); return want; },
+        contains: (token) => list().includes(String(token)),
+        add: (...tokens) => set([...new Set([...list(), ...tokens.map(String)])]),
+        remove: (...tokens) => {
+          const removed = tokens.map(String);
+          set(list().filter((token) => !removed.includes(token)));
+        },
+        toggle: (token, force) => {
+          token = String(token);
+          const tokens = list();
+          const has = tokens.includes(token);
+          const want = force === undefined ? !has : Boolean(force);
+          if (want !== has) set(want ? [...tokens, token] : tokens.filter((t) => t !== token));
+          return want;
+        },
         get length() { return list().length; },
         item: (i) => list()[i] ?? null,
-        toString: () => el.className,
+        toString: () => value() ?? '',
       };
     }
     get dataset() {
@@ -211,6 +256,33 @@
     blur() {}
   }
 
+  // `as` is reflected only on links (see wrap); on other elements it is an ordinary property.
+  for (const property of ['rel', 'media', 'type', 'title', 'name', 'target', 'integrity', 'referrerPolicy', 'href', 'crossOrigin']) {
+    const attribute = property.toLowerCase();
+    Object.defineProperty(Element.prototype, property, {
+      configurable: true,
+      get() {
+        const value = this.getAttribute(attribute);
+        if (property === 'href') return resolveUrl(value);
+        if (property === 'crossOrigin') return value;
+        return value ?? '';
+      },
+      set(value) {
+        if (property === 'crossOrigin' && value == null) this.removeAttribute(attribute);
+        else this.setAttribute(attribute, String(value));
+      },
+    });
+  }
+  for (const attribute of ['async', 'defer']) {
+    Object.defineProperty(Element.prototype, attribute, {
+      configurable: true,
+      get() { return this.hasAttribute(attribute); },
+      set(value) {
+        if (value) this.setAttribute(attribute, '');
+        else this.removeAttribute(attribute);
+      },
+    });
+  }
   globalThis.Element = Element;
   globalThis.HTMLElement = Element;
 
@@ -374,7 +446,7 @@
   globalThis.self = globalThis;
   globalThis.scrollX = 0; globalThis.scrollY = 0; globalThis.pageXOffset = 0; globalThis.pageYOffset = 0;
   globalThis.scrollTo = () => {}; globalThis.scrollBy = () => {};
-  globalThis.navigator = { userAgent: 'Mozilla/5.0 (Linux; Kindle; U) PrimitiveBrowser/0.1', language: 'en', onLine: true };
+  globalThis.navigator = { userAgent: N.userAgent(), language: 'en', onLine: true };
   const href = globalThis.__kbUrl;
   let parsed = { hostname: '', protocol: '', pathname: '/' };
   const m = /^(https?:)\/\/([^/?#]*)([^?#]*)/.exec(href);
@@ -444,6 +516,39 @@
     globalThis[k] = winEvents[k].bind(winEvents);
     document[k] = winEvents[k].bind(winEvents);
   }
+  // Event-handler properties (onclick, onload, ...). Setting one adds a listener that calls it; replacing it
+  // keeps its place in the listener list; setting null removes it. A handler that returns false cancels the
+  // default action, as in browsers.
+  const handlerEntries = new WeakMap();
+  function defineEventHandlers(target, types) {
+    for (const type of types) {
+      Object.defineProperty(target, 'on' + type, {
+        configurable: true,
+        enumerable: true,
+        get() { return handlerEntries.get(this)?.get(type)?.callback ?? null; },
+        set(callback) {
+          let handlers = handlerEntries.get(this);
+          const entry = handlers?.get(type);
+          if (typeof callback !== 'function') {
+            if (entry) { this.removeEventListener(type, entry.listener); handlers.delete(type); }
+            return;
+          }
+          if (entry) { entry.callback = callback; return; }
+          if (!handlers) { handlers = new Map(); handlerEntries.set(this, handlers); }
+          const created = { callback, listener(event) {
+            if (created.callback.call(this, event) === false) event.preventDefault();
+          } };
+          handlers.set(type, created);
+          this.addEventListener(type, created.listener);
+        },
+      });
+    }
+  }
+  const elementEvents = ['click', 'dblclick', 'mousedown', 'mouseup', 'mousemove', 'mouseover', 'mouseout',
+    'pointerdown', 'pointerup', 'pointermove', 'touchstart', 'touchend', 'touchmove', 'keydown', 'keyup',
+    'keypress', 'input', 'change', 'submit', 'reset', 'focus', 'blur', 'scroll', 'load', 'error'];
+  defineEventHandlers(Element.prototype, elementEvents);
+  defineEventHandlers(globalThis, [...elementEvents, 'message', 'hashchange', 'popstate', 'resize']);
   // Going back or forward to an entry that pushState created on this page: the page hears popstate with the
   // state it pushed, and the document is not loaded again.
   globalThis.__kbPopState = (json) => {
@@ -470,25 +575,89 @@
       if (this.signal.aborted) return;
       this.signal.aborted = true;
       this.signal.reason = reason !== undefined ? reason : new Error('AbortError');
-      const e = new Event('abort');
-      if (typeof this.signal.onabort === 'function') this.signal.onabort(e);
-      this.signal.dispatchEvent(e);
+      this.signal.dispatchEvent(new Event('abort'));
     }
   }
   globalThis.AbortController = AbortController;
   globalThis.AbortSignal = AbortSignal;
+  defineEventHandlers(AbortSignal.prototype, ['abort']);
 
-  // crypto: values from Math.random (not cryptographically strong; no secrets should rely on it).
-  const rand = (n) => { const a = new Uint8Array(n); for (let i = 0; i < n; i++) a[i] = Math.floor(Math.random() * 256); return a; };
-  globalThis.crypto = {
-    getRandomValues(arr) { const r = rand(arr.byteLength); new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength).set(r); return arr; },
-    randomUUID() {
-      const b = rand(16); b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
-      const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-      return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-    },
-    subtle: {},
+  if (typeof globalThis.DOMException === 'undefined') {
+    globalThis.DOMException = class DOMException extends Error {
+      constructor(message = '', name = 'Error') { super(message); this.name = String(name); }
+    };
+  }
+
+  // Web Crypto uses native entropy and hashes. Obtain the byte span from the
+  // intrinsic accessors, including when the caller supplies a subarray.
+  const cryptoRandom = N.cryptoRandom;
+  const cryptoDigest = N.cryptoDigest;
+  delete N.cryptoRandom;
+  delete N.cryptoDigest;
+  const CryptoBytes = Uint8Array;
+  const copyCryptoBytes = CryptoBytes.prototype.set;
+  const typedArrayPrototype = Object.getPrototypeOf(CryptoBytes.prototype);
+  const getter = (prototype, name) => Object.getOwnPropertyDescriptor(prototype, name).get;
+  const arrayBrand = getter(typedArrayPrototype, Symbol.toStringTag);
+  const typedBuffer = getter(typedArrayPrototype, 'buffer');
+  const typedOffset = getter(typedArrayPrototype, 'byteOffset');
+  const typedLength = getter(typedArrayPrototype, 'byteLength');
+  const viewBuffer = getter(DataView.prototype, 'buffer');
+  const viewOffset = getter(DataView.prototype, 'byteOffset');
+  const viewLength = getter(DataView.prototype, 'byteLength');
+  const bufferLength = getter(ArrayBuffer.prototype, 'byteLength');
+  const integerArrays = new Set(['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array',
+    'Uint16Array', 'Int32Array', 'Uint32Array', 'BigInt64Array', 'BigUint64Array']);
+  const random = size => {
+    const bytes = cryptoRandom(size);
+    if (!bytes) throw new DOMException('System randomness is unavailable', 'OperationError');
+    return bytes;
   };
+  const crypto = {
+    getRandomValues(array) {
+      if (!integerArrays.has(arrayBrand.call(array))) {
+        throw new DOMException('Expected an integer typed array', 'TypeMismatchError');
+      }
+      const size = typedLength.call(array);
+      if (size > 65536) throw new DOMException('The random value limit is 65536 bytes', 'QuotaExceededError');
+      copyCryptoBytes.call(new CryptoBytes(typedBuffer.call(array), typedOffset.call(array), size), random(size));
+      return array;
+    },
+  };
+  if (N.secureContext) {
+    crypto.randomUUID = () => {
+      const b = random(16);
+      b[6] = (b[6] & 0x0f) | 0x40;
+      b[8] = (b[8] & 0x3f) | 0x80;
+      const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+      return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+    };
+    Object.defineProperty(crypto, 'subtle', { value: {
+      async digest(algorithm, data) {
+        const name = typeof algorithm === 'string' ? algorithm : algorithm?.name;
+        if (name === undefined) throw new TypeError('A digest algorithm name is required');
+        const hash = String(name).toUpperCase();
+        if (!['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'].includes(hash)) {
+          throw new DOMException('Unsupported digest algorithm', 'NotSupportedError');
+        }
+        const [buffer, offset, length] = arrayBrand.call(data)
+          ? [typedBuffer.call(data), typedOffset.call(data), typedLength.call(data)]
+          : ArrayBuffer.isView(data)
+            ? [viewBuffer.call(data), viewOffset.call(data), viewLength.call(data)]
+            : [data, 0, bufferLength.call(data)];
+        // Shared buffers do not contribute an unchanging snapshot under Web IDL.
+        bufferLength.call(buffer);
+        const bytes = new CryptoBytes(length);
+        copyCryptoBytes.call(bytes, new CryptoBytes(buffer, offset, length));
+        await Promise.resolve();
+        const result = cryptoDigest(hash, bytes);
+        if (!result) throw new DOMException('The digest failed', 'OperationError');
+        return result.buffer;
+      },
+    }});
+  }
+  Object.defineProperty(globalThis, 'isSecureContext', { value: N.secureContext, configurable: true });
+  Object.defineProperty(globalThis, 'crypto', { value: crypto, configurable: true });
 
   // Typed arrays and text codecs (ASCII/UTF-8 subset).
   if (typeof globalThis.TextEncoder === 'undefined') {
@@ -653,7 +822,15 @@
   // writes are not recorded.
   const observers = [];
   let deliveryQueued = false;
-  const isWithin = (node, root) => { for (let n = node; n; n = n.parentNode) if (n === root) return true; return false; };
+  // Observer registration follows the DOM's own tree, even when page code installs accessors (such as
+  // parentNode) to expose a separate logical tree.
+  const treeParent = (node) => (node.__id === undefined ? null : wrap(N.parent(node.__id)));
+  const isWithin = (node, root) => {
+    for (let ancestor = node; ancestor; ancestor = treeParent(ancestor)) {
+      if (ancestor === root) return true;
+    }
+    return false;
+  };
   const deliver = () => {
     deliveryQueued = false;
     for (const o of observers.slice()) {
@@ -679,9 +856,10 @@
   const elementProto = Element.prototype;
   const setAttributeNative = elementProto.setAttribute;
   elementProto.setAttribute = function (name, value) {
-    const oldValue = this.getAttribute(name);
+    name = String(name);
+    const oldValue = N.getAttr(this.__id, name) ?? null;
     setAttributeNative.call(this, name, value);
-    recordMutation({ type: 'attributes', target: this, attributeName: String(name), oldValue });
+    recordMutation({ type: 'attributes', target: this, attributeName: name, oldValue });
   };
   const appendChildNative = elementProto.appendChild;
   elementProto.appendChild = function (child) {
@@ -709,10 +887,88 @@
   }
   globalThis.MutationObserver = MutationObserverLite;
 
-  // Observers that never fire: pages fall back to their static content.
-  class NoopObserver { constructor(cb) { this.cb = cb; } observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } }
-  globalThis.ResizeObserver = NoopObserver;
-  globalThis.PerformanceObserver = NoopObserver;
+  // A DOMRect-shaped object for the observer entries below.
+  function rect([x, y, width, height] = [0, 0, 0, 0]) {
+    return { x, y, top: y, left: x, right: x + width, bottom: y + height, width, height };
+  }
+
+  // ResizeObserver: the host measures the observed elements after each layout and calls back when a box has
+  // changed. Sizes are reported in CSS pixels (unzoomed) and device pixels, so a page can respond to text size.
+  const resizeObservers = new Set();
+  const deliverResizeObservers = Symbol();
+  class ResizeObserver {
+    #callback;
+    #targets = new Map();
+    constructor(callback) {
+      if (typeof callback !== 'function') throw new TypeError('Expected a resize observer callback');
+      this.#callback = callback;
+    }
+    observe(target, options) {
+      if (!(target instanceof Element) || target.nodeType !== 1) throw new TypeError('Expected an Element');
+      const box = options?.box ?? 'content-box';
+      if (box !== 'content-box' && box !== 'border-box' && box !== 'device-pixel-content-box') {
+        throw new TypeError('Invalid resize observer box');
+      }
+      if (this.#targets.get(target)?.box === box) return;
+      this.#targets.set(target, { box, width: 0, height: 0 });
+      resizeObservers.add(this);
+    }
+    unobserve(target) {
+      this.#targets.delete(target);
+      if (!this.#targets.size) resizeObservers.delete(this);
+    }
+    disconnect() {
+      this.#targets.clear();
+      resizeObservers.delete(this);
+    }
+    static [deliverResizeObservers]() {
+      if (!resizeObservers.size) return false;
+      const targets = [...new Set([...resizeObservers].flatMap(observer => [...observer.#targets.keys()]))];
+      const boxes = N.resizeBoxes(targets.map(target => target.__id));
+      const size = (width, height, vertical) => ({ inlineSize: vertical ? height : width, blockSize: vertical ? width : height });
+      const dimensions = new Map(targets.map((target, index) => [target, boxes[index]]));
+      const scale = globalThis.devicePixelRatio;
+      const deliveries = [];
+      for (const observer of resizeObservers) {
+        const entries = [];
+        for (const [target, observed] of observer.#targets) {
+          const [left, top, width, height, outerWidth, outerHeight, vertical, zoom] = dimensions.get(target);
+          const pixelWidth = Math.round(width * zoom * scale), pixelHeight = Math.round(height * zoom * scale);
+          let measuredWidth = width, measuredHeight = height;
+          if (observed.box === 'border-box') {
+            measuredWidth = outerWidth;
+            measuredHeight = outerHeight;
+          } else if (observed.box === 'device-pixel-content-box') {
+            measuredWidth = pixelWidth;
+            measuredHeight = pixelHeight;
+          }
+          if (observed.width === measuredWidth && observed.height === measuredHeight) continue;
+          observed.width = measuredWidth;
+          observed.height = measuredHeight;
+          entries.push({
+            target,
+            contentRect: rect([left, top, width, height]),
+            contentBoxSize: [size(width, height, vertical)],
+            borderBoxSize: [size(outerWidth, outerHeight, vertical)],
+            devicePixelContentBoxSize: [size(pixelWidth, pixelHeight, vertical)],
+          });
+        }
+        if (entries.length) deliveries.push([observer, entries]);
+      }
+      for (const [observer, entries] of deliveries) {
+        try { observer.#callback(entries, observer); } catch (error) { console.error(error); }
+      }
+      return deliveries.length !== 0;
+    }
+  }
+  globalThis.ResizeObserver = ResizeObserver;
+  // Performance observers never fire: pages fall back to their static content.
+  globalThis.PerformanceObserver = class {
+    constructor(callback) { this.cb = callback; }
+    observe() {}
+    disconnect() {}
+    takeRecords() { return []; }
+  };
 
   // Element classes for feature checks and `instanceof` (for example Next.js checks HTMLScriptElement).
   // An element is an instance when its tag matches, so `el instanceof HTMLScriptElement` works.
@@ -850,20 +1106,24 @@
     click: (id) => dispatch(id, 'click'),
     event: (id, type) => dispatch(id, String(type)),
     popState: (json) => globalThis.__kbPopState(String(json)),
-    runTimers: () => {
-      let n = 0;
-      while (timers.length && n < 500) {
-        timers.sort((a, b) => a.due - b.due || a.id - b.id);
-        const t = timers.shift();
-        n++;
-        try { t.fn(...t.args); } catch (e) { console.error(e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e)); }
-        // An interval that has runs left and was not cleared is scheduled again, one period later.
-        if (t.runs !== undefined && --t.runs > 0 && !cancelled.has(t.id)) {
-          t.due += t.every;
-          timers.push(t);
-        }
+    deliverResizeObservers: ResizeObserver[deliverResizeObservers],
+    // Runs one due timer as its own task, so the host can drain promise jobs before the next one. The
+    // callback gets the window as its receiver (not undefined), as in a browser. Returns false when none is due.
+    runTimer: () => {
+      if (!timers.length) return false;
+      timers.sort((a, b) => a.due - b.due || a.id - b.id);
+      const t = timers.shift();
+      try {
+        Reflect.apply(t.fn, globalThis, t.args);
+      } catch (e) {
+        console.error(e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' | ') : String(e));
       }
-      return n;
+      // An interval that has runs left and was not cleared is scheduled again, one period later.
+      if (t.runs !== undefined && --t.runs > 0 && !cancelled.has(t.id)) {
+        t.due += t.every;
+        timers.push(t);
+      }
+      return true;
     },
   };
 })();

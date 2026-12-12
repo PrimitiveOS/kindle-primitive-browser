@@ -6,7 +6,7 @@
 use std::process::Command;
 use std::sync::Mutex;
 
-use kb_app::{DeviceControl, DeviceStatus, LEVEL_MAX};
+use kb_app::{DeviceControl, DeviceStatus, RefreshModes, LEVEL_MAX};
 
 const POWERD: &str = "com.lab126.powerd";
 const WIFID: &str = "com.lab126.wifid";
@@ -185,5 +185,17 @@ impl DeviceControl for KindleDevice {
 
     fn set_wifi(&mut self, on: bool) {
         set_int(CMD, "wirelessEnable", u32::from(on));
+    }
+    /// The Kindle's panel is e-ink: the waveforms of the FBInk driver, and the choices the stock reader uses.
+    /// AUTO is the default page waveform: partial updates, with the driver choosing the waveform (measured in
+    /// the e-ink driver's log). Bars and taps use DU, and GL16 is the alternative.
+    fn refresh_modes(&self) -> Option<RefreshModes> {
+        Some(RefreshModes {
+            page: ["AUTO", "GC16", "GL16", "REAGL", "DU"].map(str::to_string).to_vec(),
+            ui: ["DU", "GL16"].map(str::to_string).to_vec(),
+            default_page: "AUTO".to_string(),
+            default_ui: "DU".to_string(),
+            note: "Page turns use the page refresh. AUTO is the stock reader's choice: partial updates, with the driver choosing the waveform. GC16 is partial with full-quality phases; REAGL is for text; DU is fastest. Changes apply after a page turn or a restart.".to_string(),
+        })
     }
 }

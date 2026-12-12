@@ -93,8 +93,8 @@ impl Browser {
             return;
         }
         if let Some(name) = href.strip_prefix("kb:wave:page:") {
-            if let Some(w) = crate::settings::PAGE_WAVES.iter().find(|w| **w == name) {
-                self.settings.page_wave = w.to_string();
+            if let Some(w) = self.refresh_modes().and_then(|m| m.page.into_iter().find(|w| w.as_str() == name)) {
+                self.settings.page_wave = w;
                 self.settings.save();
                 self.sheet_layer = None;
                 self.touch(self.height - MENU_H, self.height, Wave::Text);
@@ -102,8 +102,8 @@ impl Browser {
             return;
         }
         if let Some(name) = href.strip_prefix("kb:wave:ui:") {
-            if let Some(w) = crate::settings::UI_WAVES.iter().find(|w| **w == name) {
-                self.settings.ui_wave = w.to_string();
+            if let Some(w) = self.refresh_modes().and_then(|m| m.ui.into_iter().find(|w| w.as_str() == name)) {
+                self.settings.ui_wave = w;
                 self.settings.save();
                 self.sheet_layer = None;
                 self.touch(self.height - MENU_H, self.height, Wave::Text);

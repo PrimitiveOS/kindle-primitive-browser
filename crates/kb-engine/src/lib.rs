@@ -95,27 +95,13 @@ fn radios_named(doc: &blitz_dom::BaseDocument, name: &str) -> Vec<NodeId> {
     found
 }
 
-/// Font files to load (explicit list: the Kindle has no system fonts and
-/// fontconfig can't be cross-compiled). Families map onto CSS generics.
-/// The browser's own copy of Noto (SIL Open Font License, see `assets/fonts/NOTO-LICENSE.txt`), installed with
-/// the browser by `deploy/install-ssh.sh`. It does not depend on any other app on the Kindle.
-pub const DEFAULT_FONTS: &[&str] = &[
-    "/mnt/us/browser/fonts/NotoSans-Regular.ttf",
-    "/mnt/us/browser/fonts/NotoSans-Bold.ttf",
-    "/mnt/us/browser/fonts/NotoSans-Italic.ttf",
-    "/mnt/us/browser/fonts/NotoSerif-Regular.ttf",
-    "/mnt/us/browser/fonts/NotoSerif-Bold.ttf",
-];
-
 /// Largest script we will run.
 const MAX_SCRIPT_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Fonts are read from `KB_FONTS` (comma list) when set, else `DEFAULT_FONTS`.
+/// The font files to load, in order of preference (the platform's: the device's own copy of Noto, or the
+/// `KB_FONTS` list on the computer). Families map onto CSS generics. Files that do not exist are skipped.
 pub fn font_paths() -> Vec<String> {
-    match std::env::var("KB_FONTS") {
-        Ok(list) => list.split(',').map(str::to_owned).collect(),
-        Err(_) => DEFAULT_FONTS.iter().map(|s| s.to_string()).collect(),
-    }
+    kb_platform::font_files()
 }
 
 thread_local! {
@@ -190,9 +176,24 @@ impl Page {
         pump: &mut dyn FnMut() -> bool,
         css_width: Option<f32>,
     ) -> Page {
+        Self::new_scaled_with_style(html, base_url, width, height, net, pump, css_width, None)
+    }
+
+    /// As `new_scaled`, with a browser stylesheet applied outside the document, so scripts see the page's own
+    /// markup (its `style` elements are not changed).
+    pub fn new_scaled_with_style(
+        html: &str,
+        base_url: &str,
+        width: u32,
+        height: u32,
+        net: Arc<SyncNet>,
+        pump: &mut dyn FnMut() -> bool,
+        css_width: Option<f32>,
+        browser_style: Option<&str>,
+    ) -> Page {
         let scale = css_width.map_or(1.0, |cw| (width as f32 / cw).max(0.5));
         let page_net = net.clone();
-        let config = DocumentConfig {
+        let mut config = DocumentConfig {
             viewport: Some(Viewport::new(width, height, scale, ColorScheme::Light)),
             font_ctx: Some(font_context()),
             base_url: Some(base_url.to_string()),
@@ -201,6 +202,11 @@ impl Page {
             html_parser_provider: Some(Arc::new(blitz_html::HtmlProvider) as Arc<dyn blitz_dom::HtmlParserProvider>),
             ..Default::default()
         };
+        if let Some(style) = browser_style {
+            config
+                .ua_stylesheets
+                .push(blitz_dom::UserAgentStylesheet::parse(style));
+        }
         let doc: Doc = Rc::new(RefCell::new(HtmlDocument::from_html(html, config)));
         let mut page = Page {
             doc: doc.clone(),
@@ -428,9 +434,20 @@ impl Page {
             }
             thread::sleep(Duration::from_millis(10));
         }
-        let mut doc = self.doc.borrow_mut();
-        doc.handle_messages();
-        doc.resolve(0.0);
+        {
+            let mut doc = self.doc.borrow_mut();
+            doc.handle_messages();
+            doc.resolve(0.0);
+        }
+        self.deliver_resize_observers();
+    }
+
+    /// Call the ResizeObserver callbacks for boxes that changed in the last layout. A callback may change the
+    /// page, so the page is laid out again when one ran.
+    fn deliver_resize_observers(&self) {
+        if self.js.as_ref().is_some_and(Js::deliver_resize_observers) {
+            contain(|| self.doc.borrow_mut().resolve(0.0));
+        }
     }
 
     /// Fetch the images that were held back while the text was laid out,
@@ -1329,7 +1346,7 @@ mod tests {
 
     #[test]
     fn text_lines_are_where_the_text_is_painted() {
-        // The repository's copy of the fonts; the device reads its own copy in /mnt/us/browser/fonts. Fonts load once per thread.
+        // The repository's copy of the fonts; the device reads its own copy from the platform's fonts. Fonts load once per thread.
         let font = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/NotoSans-Regular.ttf");
         std::env::set_var("KB_FONTS", font);
         let para = "Nói xong, hắn lấy ra một chiếc hộp ngọc. Sau khi mở nắp, một luồng hàn khí tỏa ra, bên trong lộ ra năm hạt sen đỏ như máu. ";
@@ -1430,6 +1447,228 @@ mod tests {
         assert!(kind_is_script(Some(" Application/JavaScript ")));
         assert!(!kind_is_script(Some("module")));
         assert!(!kind_is_script(Some("application/ld+json")));
+    }
+
+    #[test]
+    fn timer_tasks_run_microtasks_before_the_next_timer() {
+        let html = r#"<!doctype html><p id="result">pending</p><script>
+            const events = [];
+            document.addEventListener('DOMContentLoaded', () => {
+                queueMicrotask(() => events.push('ready'));
+            });
+            setTimeout(() => {
+                events.push('first');
+                Promise.resolve().then(() => {
+                    events.push('promise');
+                    clearTimeout(unused);
+                    queueMicrotask(() => events.push('nested'));
+                });
+            }, 0);
+            const unused = setTimeout(() => events.push('cancelled'), 0);
+            setTimeout(() => {
+                events.push('second');
+                document.querySelector('#result').textContent = events.join(' ');
+            }, 0);
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640,
+            Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(page.text_of("#result").as_deref(), Some("ready first promise nested second"));
+    }
+
+    #[test]
+    fn timeout_and_interval_handlers_receive_the_window_and_arguments() {
+        let html = r#"<!doctype html><p id="result"></p><script>
+            const result = document.querySelector('#result');
+            function record(label, number) {
+                'use strict';
+                result.textContent += (this === window ? label : 'wrong receiver') + number + ' ';
+            }
+            setTimeout(record, 0, 'timeout', 1);
+            const timer = setInterval(function (label, number) {
+                'use strict';
+                clearInterval(timer);
+                record.call(this, label, number);
+            }, 0, 'interval', 2);
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640,
+            Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(page.text_of("#result").as_deref(), Some("timeout1 interval2 "));
+    }
+
+    #[test]
+    fn event_handler_properties_take_part_in_native_click_dispatch_in_registration_order() {
+        let html = r#"<!doctype html>
+            <div id="parent"><button id="button">Start</button></div><p id="result"></p>
+            <script>
+            const button = document.querySelector('#button');
+            const parent = document.querySelector('#parent');
+            const result = document.querySelector('#result');
+            const log = message => { result.textContent += message + '|'; };
+            window.onload = () => log('window load');
+            button.addEventListener('click', () => log('before'));
+            button.onclick = () => log('old callback');
+            button.addEventListener('click', event => log('after:' + event.defaultPrevented));
+            button.onclick = function (event) {
+                log('property:' + (this === button && event.currentTarget === button));
+                return false;
+            };
+            parent.onclick = event => log('bubbled:' + (event.target === button));
+            parent.addEventListener('click', () => {
+                button.onclick = null;
+                button.onclick = () => log('reactivated');
+            }, {once:true});
+            </script>"#;
+        let mut page = Page::new(html, "https://example.org/", 360, 640,
+            Arc::new(SyncNet::new(1024)), &mut || true);
+        let (x, y, width, height) = page.element_box("#button").unwrap();
+        let center = (x + width / 2.0, y + height / 2.0);
+        assert_eq!(page.click_at(center.0, center.1), Click::Prevented);
+        assert_eq!(page.click_at(center.0, center.1), Click::Handled);
+        assert_eq!(page.text_of("#result").as_deref(), Some(concat!(
+            "window load|before|property:true|after:true|bubbled:true|",
+            "before|after:false|reactivated|bubbled:true|"
+        )));
+    }
+
+    #[test]
+    fn class_list_and_mutation_observers_use_the_dom_under_page_accessors() {
+        let html = r#"<!doctype html><div id="parent"><span class="chapter">One</span></div>
+            <p id="result">pending</p><script>
+            const parent = document.querySelector('#parent');
+            const span = parent.firstChild;
+            const tokens = span.classList;
+            Object.defineProperty(span, 'className', { get() { return undefined; } });
+            Object.defineProperty(span, 'parentNode', { get() { throw Error('page parent accessor'); } });
+            const changes = [];
+            const observer = new MutationObserver(records => {
+                changes.push(...records.map(record => [record.attributeName, record.oldValue].join('=')));
+                const expected = 'class=chapter,class=chapter current,data-state=';
+                const ok = changes.join(',') === expected && String(tokens) === 'current' &&
+                    tokens.length === 1 && tokens.contains('current') && !tokens.contains('chapter');
+                document.querySelector('#result').textContent = ok ? 'ok' : 'failed';
+            });
+            observer.observe(parent, { subtree: true, attributes: true, attributeOldValue: true });
+            tokens.add('current');
+            tokens.toggle('chapter', false);
+            span.setAttribute('data-state', 'ready');
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640,
+            Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(page.text_of("#result").as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn link_as_reflects_without_changing_custom_element_properties() {
+        let html = r#"<!doctype html><link id="resource" rel="preload" as="style">
+            <p id="result">pending</p><script>
+            const resource = document.querySelector('#resource');
+            const parsed = resource instanceof HTMLLinkElement && resource.as === 'style';
+            resource.as = 'script';
+            const dynamic = document.createElement('link');
+            dynamic.as = 'font';
+            const repeat = document.createElement('x-repeat');
+            repeat.as = 'item';
+            const ok = parsed && resource.getAttribute('as') === 'script' &&
+                dynamic.as === 'font' && dynamic.getAttribute('as') === 'font' &&
+                repeat.as === 'item' && !repeat.hasAttributes();
+            document.querySelector('#result').textContent = ok ? 'ok' : 'failed';
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640,
+            Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(page.text_of("#result").as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn resize_observers_report_initial_and_changed_layout_boxes() {
+        let html = r#"<!doctype html>
+            <div id="target" style="width:100px;height:40px;padding:4px;border:2px solid"></div>
+            <button id="resize">Resize</button><p id="result"></p>
+            <script>
+            const target = document.querySelector('#target');
+            const result = document.querySelector('#result');
+            const observer = new ResizeObserver(([entry], active) => {
+                const [content] = entry.contentBoxSize, [border] = entry.borderBoxSize;
+                const [pixels] = entry.devicePixelContentBoxSize;
+                result.textContent += [entry.target === target && active === observer,
+                  entry.contentRect.x, content.inlineSize, content.blockSize,
+                  border.inlineSize, pixels.inlineSize].join(',') + '|';
+                if (content.inlineSize === 160) observer.unobserve(target);
+            });
+            observer.observe(target);
+            let width = 100;
+            document.querySelector('#resize').onclick = () => {
+                width += 60;
+                target.style.width = width + 'px';
+            };
+            </script>"#;
+        let mut page = Page::new_scaled_with_style(html, "https://example.org/", 720, 960,
+            Arc::new(SyncNet::new(1024)), &mut || true, Some(360.0), Some("html{zoom:150%}"));
+        assert_eq!(page.text_of("#result").as_deref(), Some("true,4,100,40,112,300|"));
+        for _ in 0..2 {
+            let (x, y, width, height) = page.element_box("#resize").unwrap();
+            assert_eq!(page.click_at(x + width / 2.0, y + height / 2.0), Click::Handled);
+        }
+        assert_eq!(page.text_of("#result").as_deref(), Some("true,4,100,40,112,300|true,4,160,40,172,480|"));
+    }
+
+    #[test]
+    fn web_crypto_uses_the_requested_byte_view_and_rejects_invalid_inputs() {
+        let html = r#"<!doctype html><p id="result"></p><script>
+            async function run() {
+              const result = document.querySelector('#result');
+              const bytes = new Uint8Array([0, 97, 98, 99, 0]);
+              const pending = crypto.subtle.digest({name:'sha-256'}, new DataView(bytes.buffer, 1, 3));
+              bytes[1] = 0;
+              const hash = Array.from(new Uint8Array(await pending), byte => byte.toString(16).padStart(2, '0')).join('');
+              const sha1 = await crypto.subtle.digest('SHA-1', new Uint8Array());
+              const sha384 = await crypto.subtle.digest('SHA-384', new Uint8Array());
+              const sha512 = await crypto.subtle.digest('SHA-512', new Uint8Array());
+              const input = new Uint8Array(12).fill(251);
+              const sub = new Uint32Array(input.buffer, 4, 1);
+              const inPlace = crypto.getRandomValues(sub) === sub && input[0] === 251 && input[8] === 251;
+              const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(crypto.randomUUID());
+              const errors = [];
+              try { crypto.getRandomValues(new Float32Array(1)); } catch (e) { errors.push(e.name); }
+              try { crypto.getRandomValues(new Uint8Array(65537)); } catch (e) { errors.push(e.name); }
+              try { await crypto.subtle.digest('MD5', bytes); } catch (e) { errors.push(e.name); }
+              try { await crypto.subtle.digest('SHA-256', [1,2]); } catch (e) { errors.push(e.name); }
+              result.textContent = [hash, sha1.byteLength, sha384.byteLength, sha512.byteLength, inPlace, uuid, ...errors].join('|');
+            }
+            run();
+        </script>"#;
+        let render = |html, url| Page::new(html, url, 360, 640, Arc::new(SyncNet::new(1024)), &mut || true);
+        let page = render(html, "https://example.org/");
+        assert_eq!(page.text_of("#result").as_deref(), Some(concat!(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            "|20|48|64|true|true|TypeMismatchError|QuotaExceededError|NotSupportedError|TypeError"
+        )));
+        let access = r#"<p id="result"></p><script>
+            document.querySelector('#result').textContent =
+                [isSecureContext, typeof crypto.subtle, typeof crypto.getRandomValues].join('|');
+        </script>"#;
+        assert_eq!(render(access, "http://example.org/").text_of("#result").as_deref(),
+            Some("false|undefined|function"));
+        assert_eq!(render(access, "http://127.0.0.1/").text_of("#result").as_deref(),
+            Some("true|object|function"));
+    }
+
+    #[test]
+    fn custom_elements_can_store_application_data() {
+        let html = r#"<!doctype html><x-video-card></x-video-card><p id="result"></p><script>
+            const card = document.querySelector('x-video-card');
+            const video = { title: 'Recommended video' };
+            const fresh = !('data' in card);
+            card.data = video;
+            card.textContent = card.data?.title ?? 'missing';
+            const text = document.createTextNode('old');
+            text.data = 'new';
+            const ok = fresh && card.data === video && !card.hasAttributes() &&
+                card.nodeValue === null && text.nodeValue === 'new';
+            document.querySelector('#result').textContent = ok ? card.textContent : 'failed';
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640,
+            Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(page.text_of("#result").as_deref(), Some("Recommended video"));
     }
 
     #[test]
