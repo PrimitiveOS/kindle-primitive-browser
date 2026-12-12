@@ -6,11 +6,27 @@ use super::types::{BOTTOM, FIELD, KEY0, QUICK, SHEET, SHEET_HEADER, SUGGEST, TOA
 use super::*;
 use crate::ui;
 
-pub(super) fn blit(dst: &mut [u8], width: u32, y: u32, src: &[u8], rows: u32) {
-    let w = width as usize;
+/// Paint a page area in the output format: gray (one byte) or RGB565 (two bytes) for a host that draws color.
+pub(super) fn paint_at(page: &mut Page, y: u32, color: bool) -> Vec<u8> {
+    if color { page.render_rgb565_at(y) } else { page.render_gray_at(y) }
+}
+
+/// One gray level in the output format: the same level in RGB565 (red, green and blue equal) for color.
+pub(super) fn gray_px(level: u8, bpp: usize) -> [u8; 2] {
+    if bpp == 2 {
+        let packed = ((level as u16 >> 3) << 11) | ((level as u16 >> 2) << 5) | (level as u16 >> 3);
+        packed.to_le_bytes()
+    } else {
+        [level, 0]
+    }
+}
+
+/// Copy `rows` rows of a layer (`src`, in the output format `bpp`) into the screen at row `y`. A layer not drawn
+/// yet shows as a blank (white) area.
+pub(super) fn blit(dst: &mut [u8], width: u32, bpp: usize, y: u32, src: &[u8], rows: u32) {
+    let w = width as usize * bpp;
     let start = y as usize * w;
     if src.is_empty() {
-        // A chrome layer not drawn yet shows as a blank (white) area.
         let n = (rows as usize * w).min(dst.len().saturating_sub(start));
         dst[start..start + n].fill(255);
         return;
@@ -21,16 +37,18 @@ pub(super) fn blit(dst: &mut [u8], width: u32, y: u32, src: &[u8], rows: u32) {
     dst[start..start + n].copy_from_slice(&src[..n]);
 }
 
-pub(super) fn progress_strip(dst: &mut [u8], width: u32, y: u32, fraction: f32) {
-    let w = width as usize;
+pub(super) fn progress_strip(dst: &mut [u8], width: u32, bpp: usize, y: u32, fraction: f32) {
+    let w = width as usize * bpp;
     let fill = (fraction.clamp(0.0, 1.0) * width as f32) as usize;
     for row in 0..PROGRESS_H as usize {
         let base = (y as usize + row) * w;
         if base + w > dst.len() {
             break;
         }
-        for x in 0..w {
-            dst[base + x] = if x < fill { 0 } else { 200 };
+        for x in 0..width as usize {
+            let level = if x < fill { 0 } else { 200 };
+            let px = gray_px(level, bpp);
+            dst[base + x * bpp..base + x * bpp + bpp].copy_from_slice(&px[..bpp]);
         }
     }
 }
@@ -64,6 +82,10 @@ fn merge_change(
 impl Browser {
     /// Top of the keyboard's keys on this screen.
     pub(super) fn kb_y(&self) -> u32 {
+        // With the host's own keyboard, the suggestions take the whole screen below the address bar.
+        if self.platform_text && self.keyboard {
+            return self.height;
+        }
         kb_top(self.height)
     }
 
@@ -96,10 +118,11 @@ impl Browser {
                 continue;
             }
             let gen = self.page_gen;
+            let color = self.color_out();
             let ticket = self.host.post(move |slots: &mut Slots| {
                 let Some(page) = slots.page.as_mut() else { return Vec::new() };
                 page.scroll_to(target);
-                let gray = page.render_gray_at(offset);
+                let gray = paint_at(page, offset, color);
                 page.scroll_to(current);
                 gray
             });
@@ -112,6 +135,9 @@ impl Browser {
     /// time is up. A page change it causes is shown when its paint finishes (`page_ready`).
     pub fn tick(&mut self) -> Option<Update> {
         self.collect();
+        if self.apply_pending_taps() {
+            return self.try_frame();
+        }
         // The progress strip follows a load in progress (it changes as the download and the images arrive).
         let progress = self.load_progress();
         if progress != self.progress && self.pending.is_some() {
@@ -311,13 +337,14 @@ impl Browser {
             return;
         }
         if !self.has_page() {
-            self.page_gray = vec![255u8; (self.width * self.height) as usize];
+            self.page_gray = vec![255u8; (self.width * self.height) as usize * self.bytes_per_pixel()];
             self.page_gray_offset = want;
             self.page_dirty = false;
             return;
         }
         let delay = self.host.paint_delay();
         let gen = self.page_gen;
+        let color = self.color_out();
         let ticket = self.host.post(move |slots: &mut Slots| {
             if !delay.is_zero() {
                 thread::sleep(delay);
@@ -325,7 +352,7 @@ impl Browser {
             slots
                 .page
                 .as_mut()
-                .map(|p| p.render_gray_at(want))
+                .map(|p| paint_at(p, want, color))
                 .unwrap_or_default()
         });
         match ticket {
@@ -429,49 +456,51 @@ impl Browser {
 
     pub(super) fn compose_browse(&mut self) -> Vec<u8> {
         let (w, h) = (self.width, self.height);
+        let bpp = self.bytes_per_pixel();
         // The picture of the page on screen (never painted here: `start_paint_if_needed` does that).
-        let mut out = if self.page_gray.len() == (w * h) as usize {
+        let mut out = if self.page_gray.len() == (w * h) as usize * bpp {
             self.page_gray.clone()
         } else {
-            vec![255u8; (w * h) as usize]
+            vec![255u8; (w * h) as usize * bpp]
         };
         if let Some(sheet) = self.sheet {
             let layer = self.ensure_sheet(sheet).gray.clone();
             blit(
                 &mut out,
                 w,
+                bpp,
                 h - MENU_H + SHEET_TITLE_H,
                 &layer,
                 MENU_H - SHEET_TITLE_H,
             );
             let header = self.ensure_sheet_header(sheet).gray.clone();
-            blit(&mut out, w, h - MENU_H, &header, SHEET_TITLE_H);
+            blit(&mut out, w, bpp, h - MENU_H, &header, SHEET_TITLE_H);
         } else if self.chrome {
             let top = self.ensure_top().gray.clone();
-            blit(&mut out, w, 0, &top, TOP_H);
+            blit(&mut out, w, bpp, 0, &top, TOP_H);
             let bottom = self.ensure_bottom().gray.clone();
-            blit(&mut out, w, h - BOT_H, &bottom, BOT_H);
+            blit(&mut out, w, bpp, h - BOT_H, &bottom, BOT_H);
         }
         // The quick settings panel drops from the top edge over the bars and the page.
         if self.quick && !self.keyboard {
             let panel = self.ensure_quick().gray.clone();
-            blit(&mut out, w, 0, &panel, QUICK_H);
+            blit(&mut out, w, bpp, 0, &panel, QUICK_H);
         }
         if let Some((message, _)) = self.toast.clone() {
             let layer = self.toast_layer(&message);
             let (y0, _) = toast_rows(self.height);
-            blit(&mut out, w, y0, &layer, 88);
+            blit(&mut out, w, bpp, y0, &layer, 88);
         }
         if let Some(fraction) = self.progress {
             let y = if self.chrome { TOP_H - PROGRESS_H } else { 0 };
-            progress_strip(&mut out, w, y, fraction);
+            progress_strip(&mut out, w, bpp, y, fraction);
         }
         if self.images_loading() {
             let s = self.net.stats();
             let done = s.deferred_done.load(std::sync::atomic::Ordering::Relaxed) as f32;
             let total = s.deferred.load(std::sync::atomic::Ordering::Relaxed).max(1) as f32;
             let y = if self.chrome { TOP_H - PROGRESS_H } else { 0 };
-            progress_strip(&mut out, w, y, done / total);
+            progress_strip(&mut out, w, bpp, y, done / total);
         }
         out
     }
@@ -486,14 +515,17 @@ impl Browser {
 
     pub(super) fn compose_keyboard(&mut self) -> Vec<u8> {
         let (w, h) = (self.width, self.height);
-        let mut out = vec![255u8; (w * h) as usize];
+        let bpp = self.bytes_per_pixel();
+        let mut out = vec![255u8; (w * h) as usize * bpp];
         // Address bar on top (the same height as the page's bar), suggestions, then the keys.
         let bar = self.ensure_field().gray.clone();
-        blit(&mut out, w, 0, &bar, TOP_H);
+        blit(&mut out, w, bpp, 0, &bar, TOP_H);
         let list = self.ensure_suggestions().gray.clone();
-        blit(&mut out, w, TOP_H, &list, self.kb_y() - TOP_H);
-        let keys = self.ensure_key(self.layer).gray.clone();
-        blit(&mut out, w, self.kb_y(), &keys, h - self.kb_y());
+        blit(&mut out, w, bpp, TOP_H, &list, self.kb_y() - TOP_H);
+        if !self.platform_text {
+            let keys = self.ensure_key(self.layer).gray.clone();
+            blit(&mut out, w, bpp, self.kb_y(), &keys, h - self.kb_y());
+        }
         out
     }
 
@@ -503,12 +535,13 @@ impl Browser {
         let net = self.net.clone();
         let base = base.to_string();
         let delay = self.chrome_host.paint_delay();
+        let color = self.color_out();
         if let Some(ticket) = self.chrome_host.post(move |state: &mut ChromeSlots| {
             if !delay.is_zero() {
                 thread::sleep(delay);
             }
             let mut page = Page::new(&html, &base, w, h, net.clone(), &mut || true);
-            let gray = page.render_gray();
+            let gray = paint_at(&mut page, 0, color);
             state.pages[slot] = Some(page);
             gray
         }) {
@@ -580,11 +613,12 @@ impl Browser {
 
     /// Scroll a chrome layer (a sheet or the suggestion list) and draw it again, on the chrome worker.
     pub(super) fn layer_scroll(&mut self, slot: usize, dy: f64) {
+        let color = self.color_out();
         if let Some(ticket) = self.chrome_host.post(move |state: &mut ChromeSlots| {
             match state.pages.get_mut(slot).and_then(|p| p.as_mut()) {
                 Some(page) => {
                     page.scroll_by(dy);
-                    page.render_gray_at(0)
+                    paint_at(page, 0, color)
                 }
                 None => Vec::new(),
             }
@@ -640,6 +674,7 @@ impl Browser {
 
     pub(super) fn show_sheet(&mut self, sheet: Sheet) {
         self.sheet = Some(sheet);
+        self.sheet_opened_at = Some(std::time::Instant::now());
         self.touch_chrome(self.height - MENU_H, self.height, Wave::Text);
     }
 

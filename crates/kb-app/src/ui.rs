@@ -330,7 +330,7 @@ pub fn display(
 <div class="stepper"><a class="step" href="kb:font:-" aria-label="Smaller text">A-</a><span class="stepval">{text_pct}%</span><a class="step" href="kb:font:+" aria-label="Larger text">A+</a></div>
 <div class="section">PAGE WIDTH</div>
 <div class="seg">{widths}</div>
-<div class="note">Narrow suits phone layouts. Medium fits this screen. Wide shows more text per line.</div>
+<div class="note">Narrow suits phone layouts. Medium fits this screen. Wide shows more text per line. Desktop lays out a page as a computer does, so sites with side panels show them.</div>
 {theme}{site}{waves_section}{solid}{lines}{screen_refresh}{dither}</div>"#,
         theme = match night {
             Some(night) => format!(
@@ -804,6 +804,18 @@ pub fn error(title: &str, reason: &str, detail: &str) -> String {
     let body = format!(
         r#"<div class="page"><h1>{t}</h1><div class="empty">{r}</div><div class="caption" style="font-size:22px;color:#777;padding:0 0 20px">{d}</div>
 <div class="actions"><a class="btn on" href="kb:reload">Try again</a><a class="btn" href="kb:back">Back</a><a class="btn" href="kb:home">Home</a></div></div>"#,
+        t = esc(title),
+        r = esc(reason),
+        d = esc(detail),
+    );
+    document(title, &body, "")
+}
+
+/// Error page for a site the device sends to its own address: it can retry with public DNS.
+pub fn error_public_dns(title: &str, reason: &str, detail: &str) -> String {
+    let body = format!(
+        r#"<div class="page"><h1>{t}</h1><div class="empty">{r}</div><div class="caption" style="font-size:22px;color:#777;padding:0 0 20px">{d}</div>
+<div class="actions"><a class="btn on" href="kb:publicdns">Use public DNS</a><a class="btn" href="kb:reload">Try again</a><a class="btn" href="kb:home">Home</a></div></div>"#,
         t = esc(title),
         r = esc(reason),
         d = esc(detail),

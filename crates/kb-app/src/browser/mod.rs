@@ -29,6 +29,7 @@ mod internal;
 mod keyboard;
 mod library;
 mod lines;
+mod platform;
 mod loading;
 mod nav;
 mod session;
@@ -108,6 +109,12 @@ pub struct Browser {
     pushed_states: std::collections::HashMap<String, (String, String)>,
     /// The find keyboard is open. The last query, its matches (device pixels) and the match shown.
     find_entry: bool,
+    /// The host edits text with its own keyboard (see platform.rs).
+    platform_text: bool,
+    /// Taps sent to the page that it has not answered yet, oldest first (see input.rs).
+    pending_taps: Vec<u64>,
+    /// When the open sheet appeared: a tap in the first moments after is the one that opened it, not a choice.
+    sheet_opened_at: Option<std::time::Instant>,
     find_query: String,
     find_matches: Vec<f64>,
     find_index: usize,
@@ -208,6 +215,9 @@ impl Browser {
             masked: false,
             pushed_states: std::collections::HashMap::new(),
             find_entry: false,
+            platform_text: cfg!(feature = "android-ui"),
+            pending_taps: Vec::new(),
+            sheet_opened_at: None,
             find_query: String::new(),
             find_matches: Vec::new(),
             find_index: 0,
@@ -297,6 +307,18 @@ impl Browser {
             return None;
         }
         self.host.ask(move |slots| slots.page.as_mut().map(f)).flatten()
+    }
+
+    /// Queue work on the page and return at once. The page runs it in order, after the work sent before it, so
+    /// a scroll never waits for a script that is running.
+    pub(super) fn page_post(&self, f: impl FnOnce(&mut Page) + Send + 'static) {
+        if self.has_page() {
+            let _ = self.host.post(move |slots| {
+                if let Some(page) = slots.page.as_mut() {
+                    f(page);
+                }
+            });
+        }
     }
 
     pub fn url(&self) -> &str {

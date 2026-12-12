@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/kb-platform", "crates/kb-net", "crates/kb-engine", "crates/kb-js", "crates/kb-app", "crates/kb-desktop", "crates/kb-kindle"]
+members = ["crates/kb-platform", "crates/kb-net", "crates/kb-engine", "crates/kb-js", "crates/kb-app", "crates/kb-desktop", "crates/kb-kindle", "crates/kb-android"]
 exclude = ["spike"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 license = "PolyForm-Noncommercial-1.0.0"
 

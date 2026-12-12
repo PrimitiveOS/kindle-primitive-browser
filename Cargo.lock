@@ -1039,8 +1039,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kb-android"
+version = "0.4.1"
+dependencies = [
+ "kb-app",
+ "kb-engine",
+ "kb-net",
+ "serde_json",
+]
+
+[[package]]
 name = "kb-app"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "kb-engine",
  "kb-net",
@@ -1052,14 +1062,14 @@ dependencies = [
 
 [[package]]
 name = "kb-desktop"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "kb-app",
 ]
 
 [[package]]
 name = "kb-engine"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyrender_vello_cpu",
  "blitz-dom",
@@ -1076,7 +1086,7 @@ dependencies = [
 
 [[package]]
 name = "kb-js"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "blitz-dom",
  "blitz-html",
@@ -1090,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "kb-kindle"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "kb-app",
  "kb-platform",
@@ -1100,16 +1110,17 @@ dependencies = [
 
 [[package]]
 name = "kb-net"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "blitz-traits",
  "kb-platform",
+ "serde_json",
  "ureq",
 ]
 
 [[package]]
 name = "kb-platform"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "keyboard-types"

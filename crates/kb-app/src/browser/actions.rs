@@ -156,6 +156,12 @@ impl Browser {
         }
         match href {
             "kb:addr" => self.enter_keyboard(),
+            "kb:publicdns" => {
+                // The user allows public DNS for this site, then the page is loaded again.
+                if kb_net::allow_public_dns_for(&self.url).is_ok() {
+                    self.reload();
+                }
+            }
             "kb:reload" => self.reload(),
             "kb:back" => self.back(),
             "kb:fwd" => self.forward(),

@@ -1,0 +1,16 @@
+[package]
+name = "kb-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "kb-android"
+path = "src/main.rs"
+
+[dependencies]
+kb-app = { path = "../kb-app", features = ["android-ui"] }
+kb-net = { path = "../kb-net" }
+kb-engine = { path = "../kb-engine" }
+serde_json = "1"

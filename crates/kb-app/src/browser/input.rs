@@ -4,6 +4,9 @@
 use super::types::{SHEET, SUGGEST};
 use super::*;
 
+/// How long after a sheet opens its taps are ignored (the tap that opened it must not act on it).
+const SHEET_TOUCH_DELAY: std::time::Duration = std::time::Duration::from_millis(350);
+
 impl Browser {
     pub fn scroll(&mut self, dy: f64) {
         self.interrupt_loading();
@@ -35,7 +38,9 @@ impl Browser {
             self.set_chrome(true);
         }
         if self.has_page() {
-            self.page_on(move |p| p.scroll_by(dy));
+            self.page_post(move |p| {
+                p.scroll_by(dy);
+            });
             self.page_changed();
             self.touch(0, self.height, Wave::Text);
         }
@@ -173,6 +178,10 @@ impl Browser {
             return;
         }
         if let Some(sheet) = self.sheet {
+            // The tap that opened the sheet can still be in flight: a sheet tap right after it is ignored.
+            if self.sheet_opened_at.is_some_and(|at| at.elapsed() < SHEET_TOUCH_DELAY) {
+                return;
+            }
             if y >= h - MENU_H as f32 {
                 let sy = y - (h - MENU_H as f32);
                 let href = if sy < SHEET_TITLE_H as f32 {
@@ -208,40 +217,61 @@ impl Browser {
             }
             return;
         }
-        // Page content: taps map back from the screen to the page's own coordinates.
+        // Page content: the page reads the tap in its own thread, in one job, and the effect is applied when its
+        // answer arrives (`apply_pending_taps`). The bars, the menu and the next taps never wait for a script.
         if !self.has_page() {
             return;
         }
         let y = y - self.page_offset() as f32;
-        let Some(outcome) = self.page_on(move |p| p.click_at(x, y)) else {
-            return;
-        };
-        if outcome == kb_engine::ClickKind::Prevented {
+        if let Some(ticket) = self.host.post(move |slots| slots.page.as_mut().map(|page| read_tap(page, x, y))) {
+            self.pending_taps.push(ticket);
+        }
+    }
+
+    /// Apply the answers of the taps the page has read, oldest first. Returns whether a tap changed the screen.
+    pub(super) fn apply_pending_taps(&mut self) -> bool {
+        let mut changed = false;
+        while let Some(&ticket) = self.pending_taps.first() {
+            match self.host.take::<Option<TapRead>>(ticket) {
+                // Still running: the taps after it wait for it.
+                None => break,
+                Some(read) => {
+                    self.pending_taps.remove(0);
+                    if let Some(Some(read)) = read {
+                        self.apply_tap(read);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// Apply what the page found under a tap, in the order the browser handles taps.
+    fn apply_tap(&mut self, read: TapRead) {
+        if read.outcome == kb_engine::ClickKind::Prevented {
             self.mark_page_dirty();
             self.touch(0, self.height, Wave::Text);
             return;
         }
-        // A click handler may have set location.href: that address replaces the page.
-        if self.follow_script_navigation() {
+        if self.apply_script_navigation(read.url_changes, read.navigation) {
             return;
         }
-        // Checkboxes and radio buttons change state on tap.
-        if self.page_on(move |p| p.toggle_choice_at(x, y)).unwrap_or(false) {
+        if read.toggled {
             self.mark_page_dirty();
             self.touch(0, self.height, Wave::Text);
             return;
         }
         // A select opens its options in a sheet.
-        if let Some(select) = self.page_on(move |p| p.select_at(x, y)).flatten() {
+        if let Some(select) = read.select {
             self.choice_title = select.title;
             self.choice_options = select.options;
             self.choice_key = Some(select.key);
             self.show_sheet(Sheet::Choice);
             return;
         }
-        // Text fields open the keyboard for editing; submit buttons send their form.
-        let field = self.page_on(move |p| p.input_at(x, y)).flatten();
-        if let Some(field) = field {
+        // Text fields open the keyboard for editing.
+        if let Some(field) = read.field {
             self.input_target = Some(field.key);
             self.masked = field.password;
             self.keyboard = true;
@@ -253,9 +283,9 @@ impl Browser {
             self.touch_chrome(0, self.height, Wave::Text);
             return;
         }
-        if let Some(submit) = self.page_on(move |p| p.form_submit_at(x, y)).flatten() {
-            // A script may cancel the submit event; then the form is not sent.
-            if self.page_on(move |p| p.form_submit_allowed(x, y)).unwrap_or(true) {
+        // Submit buttons send their form. A script may cancel the submit event; then the form is not sent.
+        if let Some(submit) = read.submit {
+            if read.submit_allowed {
                 self.submit(submit);
             } else {
                 self.mark_page_dirty();
@@ -263,8 +293,7 @@ impl Browser {
             }
             return;
         }
-        let href = self.page_on(move |p| p.link_at(x, y)).flatten();
-        match href {
+        match read.link {
             Some(href) if href.starts_with("kb:") => self.chrome_action(&href),
             Some(href) => self.open(&href),
             None => {
@@ -273,12 +302,69 @@ impl Browser {
                 self.set_chrome(show);
             }
         }
-        if outcome != kb_engine::ClickKind::None {
-            self.mark_page_dirty();
-            self.touch(0, self.height, Wave::Text);
-        }
+        self.mark_page_dirty();
+        self.touch(0, self.height, Wave::Text);
     }
+}
 
+/// What the page found under a tap: read in the page's thread by `read_tap`.
+pub(super) struct TapRead {
+    outcome: kb_engine::ClickKind,
+    url_changes: Vec<(String, bool, String)>,
+    navigation: Option<String>,
+    toggled: bool,
+    select: Option<kb_engine::SelectField>,
+    field: Option<kb_engine::Field>,
+    submit: Option<kb_engine::Submit>,
+    submit_allowed: bool,
+    link: Option<String>,
+}
+
+/// The page's part of a tap: the click, then the first thing under it that the browser acts on. Runs on the
+/// page's thread, in one job, so a script that is busy costs one wait instead of one per question.
+fn read_tap(page: &mut kb_engine::Page, x: f32, y: f32) -> TapRead {
+    let mut read = TapRead {
+        outcome: page.click_at(x, y),
+        url_changes: Vec::new(),
+        navigation: None,
+        toggled: false,
+        select: None,
+        field: None,
+        submit: None,
+        submit_allowed: true,
+        link: None,
+    };
+    if read.outcome == kb_engine::ClickKind::Prevented {
+        return read;
+    }
+    read.url_changes = page.take_url_changes();
+    read.navigation = page.take_navigation();
+    if !read.url_changes.is_empty() || read.navigation.is_some() {
+        return read;
+    }
+    // Checkboxes and radio buttons change state on tap.
+    read.toggled = page.toggle_choice_at(x, y);
+    if read.toggled {
+        return read;
+    }
+    read.select = page.select_at(x, y);
+    if read.select.is_some() {
+        return read;
+    }
+    read.field = page.input_at(x, y);
+    if read.field.is_some() {
+        return read;
+    }
+    read.submit = page.form_submit_at(x, y);
+    if read.submit.is_some() {
+        read.submit_allowed = page.form_submit_allowed(x, y);
+        return read;
+    }
+    read.link = page.link_at(x, y);
+    read
+}
+
+impl Browser {
     pub(super) fn set_chrome(&mut self, visible: bool) {
         if self.chrome != visible {
             self.chrome = visible;
@@ -317,9 +403,10 @@ impl Browser {
             return None;
         }
         let mut gray = self.last_gray.clone();
+        let bpp = self.bytes_per_pixel();
         for row in y0..y1 {
-            let base = (row * w) as usize;
-            for px in &mut gray[base + x0 as usize..base + x1 as usize] {
+            let base = (row * w) as usize * bpp;
+            for px in &mut gray[base + x0 as usize * bpp..base + x1 as usize * bpp] {
                 *px = 255 - *px;
             }
         }

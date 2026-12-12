@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# The Android shell draws its menu and bar controls natively; the Kindle build draws them in the frame.
+android-ui = []
+
 [dependencies]
 primitive-keyboard = { path = "../../tools/crates/primitive-keyboard" }
 primitive-quick = { path = "../../tools/crates/primitive-quick" }

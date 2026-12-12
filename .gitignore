@@ -15,3 +15,6 @@ dist/
 
 # macOS
 .DS_Store
+
+# Built Android renderer binaries (copied in by android/build-renderer.sh)
+android/renderer-out/

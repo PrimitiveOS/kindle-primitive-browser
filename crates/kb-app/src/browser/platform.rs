@@ -1,0 +1,72 @@
+//! Text entry for a host with its own keyboard (the Android shell). The browser's address field takes the
+//! host's typed text, and the browser draws no keyboard of its own.
+
+use super::Browser;
+
+impl Browser {
+    /// Whether a tap is still waiting for the page's answer.
+    pub fn busy(&self) -> bool {
+        !self.pending_taps.is_empty()
+    }
+
+    /// Whether frames leave in color (RGB565, two bytes a pixel): the Android build. The Kindle is gray.
+    pub(super) fn color_out(&self) -> bool {
+        self.platform_text
+    }
+
+    /// Bytes a pixel of an output frame takes.
+    pub(super) fn bytes_per_pixel(&self) -> usize {
+        if self.color_out() { 2 } else { 1 }
+    }
+
+    /// Whether the host draws the bars and menu (the `android-ui` build).
+    pub fn host_ui(&self) -> bool {
+        self.platform_text
+    }
+
+    /// Whether the bars and the page are on screen (not the keyboard, a sheet, or quick settings). The host
+    /// takes taps on the bars only then.
+    pub fn bars_visible(&self) -> bool {
+        !self.keyboard && self.sheet.is_none() && !self.quick && !self.find_entry
+    }
+
+    /// Whether the host should show its keyboard: the address field is being edited.
+    pub fn typing(&self) -> bool {
+        self.platform_text && self.keyboard && self.input_target.is_none() && !self.find_entry
+    }
+
+    /// Insert text the host typed into the field.
+    pub fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            self.keyboard_action(&format!("kb:c:{}", c as u32));
+        }
+    }
+
+    /// Delete the character before the caret.
+    pub fn delete_text(&mut self) {
+        self.keyboard_action("kb:del");
+    }
+
+    /// Go: open what was typed.
+    pub fn commit_text(&mut self) {
+        self.keyboard_action("kb:go");
+    }
+
+    /// Stop the load in progress (the host's cancel: the page keeps its picture).
+    pub fn cancel_load(&mut self) {
+        self.interrupt_loading();
+    }
+
+    /// The load's progress in percent, or -1 when nothing loads.
+    pub fn load_percent(&self) -> i32 {
+        match self.load_progress() {
+            Some(fraction) => (fraction * 100.0).round() as i32,
+            None => -1,
+        }
+    }
+
+    /// Cancel editing the field.
+    pub fn cancel_text(&mut self) {
+        self.keyboard_action("kb:cancel");
+    }
+}

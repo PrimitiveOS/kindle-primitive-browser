@@ -96,7 +96,7 @@ fn radios_named(doc: &blitz_dom::BaseDocument, name: &str) -> Vec<NodeId> {
 }
 
 /// Largest script we will run.
-const MAX_SCRIPT_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_SCRIPT_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The font files to load, in order of preference (the platform's: the device's own copy of Noto, or the
 /// `KB_FONTS` list on the computer). Families map onto CSS generics. Files that do not exist are skipped.
@@ -123,6 +123,18 @@ fn font_context() -> FontContext {
                 }
                 if let Some(id) = ctx.collection.family_id("Noto Serif") {
                     ctx.collection.set_generic_families(parley::GenericFamily::Serif, std::iter::once(id));
+                }
+                // Han, kana and hangul are not in the Latin families: the CJK font is their fallback.
+                let cjk = ["Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans SC", "Noto Sans JP"]
+                    .iter()
+                    .find_map(|name| ctx.collection.family_id(name));
+                if let Some(id) = cjk {
+                    for script in ["Hani", "Hira", "Kana", "Hang"] {
+                        ctx.collection.set_fallbacks(
+                            parley::fontique::Script::from_str_unchecked(script),
+                            std::iter::once(id),
+                        );
+                    }
                 }
                 ctx
             })
@@ -286,6 +298,25 @@ impl Page {
 
     /// Box (x, y, w, h) in device pixels of the first displayed element matching
     /// `selector`, relative to the page's top-left (scroll applied). For tests and taps.
+    /// Layout boxes (CSS px, page coordinates) of every element matching `selector` with a box, and its class, for
+    /// debugging layout. Elements with no box (display: none) are left out.
+    pub fn boxes_of(&self, selector: &str) -> Vec<(f32, f32, f32, f32, String)> {
+        let doc = self.doc.borrow();
+        let Ok(ids) = doc.query_selector_all(selector) else { return Vec::new() };
+        ids.into_iter()
+            .filter_map(|id| {
+                let node = doc.get_node(id)?;
+                let size = node.final_layout().size;
+                if size.width <= 0.0 || size.height <= 0.0 {
+                    return None;
+                }
+                let pos = node.absolute_position(0.0, 0.0);
+                let class = node.attr(blitz_dom::local_name!("class")).unwrap_or("").to_string();
+                Some((pos.x, pos.y, size.width, size.height, class))
+            })
+            .collect()
+    }
+
     pub fn element_box(&self, selector: &str) -> Option<(f32, f32, f32, f32)> {
         let doc = self.doc.borrow();
         let ids = doc.query_selector_all(selector).ok()?;
@@ -390,7 +421,10 @@ impl Page {
             js.run(&code, src.as_deref().unwrap_or("inline"));
             js.set_current_script(None);
         }
-        js.run_timers();
+        // The page's tasks run in slices until it is idle, or the load has used its time (a page's scripts can queue
+        // more work than one slice holds: each queued script and each timer is a task).
+        let started = Instant::now();
+        while js.run_timers() && started.elapsed() < LOAD_TASK_BUDGET {}
         self.js = Some(js);
     }
 
@@ -440,6 +474,20 @@ impl Page {
             doc.resolve(0.0);
         }
         self.deliver_resize_observers();
+        self.deliver_intersections();
+    }
+
+    /// Evaluate `code` in the page's script engine and return the text of the result (debugging aid).
+    pub fn eval_text(&self, code: &str) -> Option<String> {
+        self.js.as_ref().map(|js| js.eval_text(code))
+    }
+
+    /// Report the IntersectionObserver targets whose visibility changed (after layout or a scroll). A callback
+    /// may change the page, so the page is laid out again when one ran.
+    fn deliver_intersections(&self) {
+        if self.js.as_ref().is_some_and(Js::check_intersections) {
+            contain(|| self.doc.borrow_mut().resolve(0.0));
+        }
     }
 
     /// Call the ResizeObserver callbacks for boxes that changed in the last layout. A callback may change the
@@ -586,6 +634,7 @@ impl Page {
         }
         self.scroll_y = y.clamp(0.0, self.max_scroll());
         self.doc.borrow_mut().set_viewport_scroll(blitz_dom::Point { x: 0.0, y: self.scroll_y / self.scale as f64 });
+        self.deliver_intersections();
     }
 
     /// Jump to a URL fragment without reparsing the document or running its scripts.
@@ -672,6 +721,15 @@ impl Page {
     /// Paint with the page moved down by `y_offset` device pixels. The browser
     /// uses this to keep the top of a page below the address bar.
     pub fn render_gray_at(&mut self, y_offset: u32) -> Vec<u8> {
+        self.render_at(y_offset, false)
+    }
+
+    /// Paint as RGB565, little-endian (two bytes a pixel), for a host that draws color.
+    pub fn render_rgb565_at(&mut self, y_offset: u32) -> Vec<u8> {
+        self.render_at(y_offset, true)
+    }
+
+    fn render_at(&mut self, y_offset: u32, rgb565: bool) -> Vec<u8> {
         let t0 = std::time::Instant::now();
         self.settle(&mut || true);
         let t_settle = t0.elapsed();
@@ -683,23 +741,28 @@ impl Page {
         let pixmap = painter.finish();
         let t_paint = t0.elapsed() - t_settle;
         let px = pixmap.data_as_u8_slice();
-        let mut gray = Vec::with_capacity((self.width * self.height) as usize);
+        let mut out = Vec::with_capacity((self.width * self.height) as usize * if rgb565 { 2 } else { 1 });
         for p in px.chunks_exact(4) {
-            // Premultiplied RGBA composited over white, then luma in integer arithmetic (the
-            // device's processor is slow at floating point).
+            // Premultiplied RGBA composited over white.
             let inv = 255u16 - p[3] as u16;
             let r = (p[0] as u16 + inv).min(255) as u32;
             let g = (p[1] as u16 + inv).min(255) as u32;
             let b = (p[2] as u16 + inv).min(255) as u32;
-            gray.push(((77 * r + 150 * g + 29 * b + 128) >> 8) as u8);
+            if rgb565 {
+                let packed = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+                out.extend_from_slice(&(packed as u16).to_le_bytes());
+            } else {
+                // Luma in integer arithmetic (the device's processor is slow at floating point).
+                out.push(((77 * r + 150 * g + 29 * b + 128) >> 8) as u8);
+            }
         }
         eprintln!(
-            "[render] settle {:?}, paint {:?}, gray {:?}",
+            "[render] settle {:?}, paint {:?}, pixels {:?}",
             t_settle,
             t_paint,
             t0.elapsed() - t_settle - t_paint
         );
-        gray
+        out
     }
 
     /// Deliver a click at viewport point (x, y) to script listeners.
@@ -1240,6 +1303,9 @@ fn input_value(node: &blitz_dom::Node) -> String {
 }
 
 /// Whether a `<script type=…>` is classic JavaScript we can run.
+/// The most wall-clock time a page's load spends running its tasks, across slices.
+const LOAD_TASK_BUDGET: Duration = Duration::from_secs(10);
+
 /// How many external scripts are fetched at the same time.
 const SCRIPT_FETCH_WAVE: usize = 6;
 
@@ -1257,13 +1323,18 @@ fn fetch_scripts(urls: &[Option<String>]) -> Vec<Option<(String, Result<kb_net::
                 .iter()
                 .map(|(i, u)| {
                     let (i, u) = (*i, u.clone());
-                    scope.spawn(move || {
-                        let r = kb_net::load(&u, MAX_SCRIPT_BYTES, Policy::Cache(Duration::from_secs(600)));
-                        (i, u, r)
-                    })
+                    let name = u.clone();
+                    (i, name, scope.spawn(move || kb_net::load(&u, MAX_SCRIPT_BYTES, Policy::Cache(Duration::from_secs(600)))))
                 })
                 .collect();
-            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+            // A fetch that panics is reported as a failed one: its script is not run silently.
+            handles
+                .into_iter()
+                .map(|(i, u, handle)| {
+                    let r = handle.join().unwrap_or_else(|_| Err("the fetch stopped unexpectedly".to_string()));
+                    (i, u, r)
+                })
+                .collect()
         });
         for (i, u, r) in done {
             out[i] = Some((u, r));
@@ -1669,6 +1740,232 @@ mod tests {
         let page = Page::new(html, "https://example.org/", 360, 640,
             Arc::new(SyncNet::new(1024)), &mut || true);
         assert_eq!(page.text_of("#result").as_deref(), Some("Recommended video"));
+    }
+
+    #[test]
+    fn comment_markers_survive_dom_traversal_and_mutation() {
+        // React's streaming boundaries are comment markers: the page reads them, edits their data and creates them.
+        let html = r#"<!doctype html><div id="root"><!--$?--><button>Chapter</button><!--/$--></div>
+            <p id="result">pending</p><script>
+            const root = document.querySelector('#root');
+            const opening = root.firstChild;
+            const closing = root.lastChild;
+            if (opening.nodeType === 8 && opening.data === '$?' && closing.data === '/$'
+                && opening.nextSibling.nodeName === 'BUTTON' && root.children.length === 1) {
+                opening.data = '$';
+                const copy = document.createComment(opening.data).cloneNode();
+                document.querySelector('#result').textContent = copy.nodeName + copy.data;
+            }
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640, Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(page.text_of("#result").as_deref(), Some("#comment$"));
+    }
+
+    #[test]
+    fn parsed_template_contents_stamp_and_insert_like_a_fragment() {
+        // Component libraries stamp a page's <template> with importNode or cloneNode and insert the copy.
+        let html = r#"<!doctype html><template id="t"><div id="a"><span id="b">hi</span></div><!--c--></template>
+            <p id="result">pending</p><script>
+            const t = document.getElementById('t');
+            const copy = document.importNode(t.content, true);
+            const host = document.createElement('section');
+            host.appendChild(copy);
+            const second = t.content.cloneNode(true);
+            host.appendChild(second);
+            document.querySelector('#result').textContent = [t.childNodes.length, t.content.childNodes.length,
+                host.childNodes.length, !!host.querySelector('#b'), !!document.getElementById('b')].join(';');
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640, Arc::new(SyncNet::new(1024)), &mut || true);
+        // The element's own children stay empty; the copies carry the contents; the detached host is not the document.
+        assert_eq!(page.text_of("#result").as_deref(), Some("0;2;4;true;false"));
+    }
+
+    #[test]
+    fn script_inserted_by_a_click_runs_before_the_click_returns() {
+        // A host event can insert a script (a lazy chunk, say) and no timer tick follows it: the script must run anyway.
+        let html = r#"<!doctype html><button id="button">go</button><p id="result">pending</p><script>
+            document.querySelector('#button').onclick = () => {
+                const s = document.createElement('script');
+                s.textContent = "document.querySelector('#result').textContent = 'ran';";
+                document.body.appendChild(s);
+            };
+            </script>"#;
+        let mut page = Page::new(html, "https://example.org/", 360, 640, Arc::new(SyncNet::new(1024)), &mut || true);
+        let (x, y, width, height) = page.element_box("#button").unwrap();
+        let center = (x + width / 2.0, y + height / 2.0);
+        page.click_at(center.0, center.1);
+        assert_eq!(page.text_of("#result").as_deref(), Some("ran"));
+    }
+
+    #[test]
+    fn timer_scheduled_by_a_click_runs_before_the_click_returns() {
+        // React schedules its follow-up work as timers; a click (after the load loop has ended) must run them.
+        let html = r#"<!doctype html><button id="button">go</button><p id="result">pending</p><script>
+            document.querySelector('#button').onclick = () => {
+                setTimeout(() => { document.querySelector('#result').textContent = 'timer ran'; }, 0);
+            };
+            </script>"#;
+        let mut page = Page::new(html, "https://example.org/", 360, 640, Arc::new(SyncNet::new(1024)), &mut || true);
+        let (x, y, width, height) = page.element_box("#button").unwrap();
+        page.click_at(x + width / 2.0, y + height / 2.0);
+        assert_eq!(page.text_of("#result").as_deref(), Some("timer ran"));
+    }
+
+    #[test]
+    fn text_decoder_streams_characters_split_across_chunks() {
+        // A page's streamed data splits multi-byte characters across chunks: the decoder keeps the partial bytes.
+        let html = r#"<!doctype html><p id="result">pending</p><script>
+            const d = new TextDecoder();
+            const b = new TextEncoder().encode('ệ€a😀');
+            let x = '';
+            for (const part of [b.slice(0, 1), b.slice(1, 2), b.slice(2, 4), b.slice(4, 6), b.slice(6)]) x += d.decode(part, { stream: true });
+            x += d.decode();
+            const bom = new TextDecoder().decode(new Uint8Array([0xef, 0xbb, 0xbf, 0x41]));
+            const bad = new TextDecoder().decode(new Uint8Array([0x41, 0xff, 0x42]));
+            document.querySelector('#result').textContent = [x === 'ệ€a😀', d.encoding, bom, bad.charCodeAt(1) === 0xfffd].join(';');
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640, Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(page.text_of("#result").as_deref(), Some("true;utf-8;A;true"));
+    }
+
+    #[test]
+    fn document_collections_frames_and_attribute_checks_match_a_browser() {
+        // Polyfill checks read document.scripts and window.frames; an absent attribute is not present.
+        let html = r#"<!doctype html><p id="result">pending</p><a href="/x">x</a><script>
+            const out = [];
+            out.push('scripts=' + document.scripts.length + ':' + (document.scripts.item(0) === document.scripts[0]));
+            out.push('links=' + document.links.length + ' images=' + document.images.length + ' forms=' + document.forms.length);
+            out.push('frames=' + (window.frames === window) + ' opener=' + window.opener);
+            out.push('absent=' + document.querySelector('a').hasAttribute('download') + ' present=' + document.querySelector('a').hasAttribute('href'));
+            document.querySelector('#result').textContent = out.join(';');
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640, Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(
+            page.text_of("#result").as_deref(),
+            Some("scripts=1:true;links=1 images=0 forms=0;frames=true opener=null;absent=false present=true")
+        );
+    }
+
+    #[test]
+    fn modern_platform_apis_are_present_and_messages_arrive_as_tasks() {
+        // MessageChannel delivers after the sender returns (a task, not a call); navigation timing and the other
+        // classes a page reads are present; Intl formats numbers in English conventions.
+        let html = r#"<!doctype html><p id="result">pending</p><script>
+            const out = [];
+            const channel = new MessageChannel();
+            let got = 'none';
+            channel.port1.onmessage = (event) => { got = event.data; finish(); };
+            channel.port2.postMessage('ping');
+            out.push('sync:' + got);
+            const nav = performance.getEntriesByType('navigation')[0];
+            out.push('nav:' + typeof nav.responseStart + ':' + (performance.timing.responseStart >= performance.timing.navigationStart));
+            const kept = { a: 1 };
+            out.push('weakref:' + new WeakRef(kept).deref().a);
+            out.push('viewport:' + (visualViewport.width > 0));
+            out.push('intl:' + new Intl.NumberFormat('en-US').format(1234567.5));
+            function finish() {
+                document.querySelector('#result').textContent = out.join('|') + '|async:' + got;
+            }
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640, Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(
+            page.text_of("#result").as_deref(),
+            Some("sync:none|nav:number:true|weakref:1|viewport:true|intl:1,234,567.5|async:ping")
+        );
+    }
+
+    #[test]
+    fn legacy_events_and_the_canvas_context_work_without_painting() {
+        // document.createEvent + initEvent, and a 2D context a polyfill can call: the calls succeed and nothing is drawn.
+        let html = r#"<!doctype html><canvas id="c" width="4" height="4"></canvas><p id="result">pending</p><script>
+            const out = [];
+            const event = document.createEvent('Event');
+            event.initEvent('probe', true, true);
+            let seen = 'no';
+            document.addEventListener('probe', (e) => { seen = e.type + ':' + e.bubbles; });
+            document.dispatchEvent(event);
+            out.push('event:' + seen);
+            const context = document.getElementById('c').getContext('2d');
+            context.fillStyle = 'red';
+            context.fillRect(0, 0, 2, 2);
+            out.push('ctx:' + typeof context.fillRect + ':' + context.canvas.width + ':' + context.measureText('abc').width);
+            out.push('webgl:' + document.getElementById('c').getContext('webgl'));
+            document.querySelector('#result').textContent = out.join('|');
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640, Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(page.text_of("#result").as_deref(), Some("event:probe:true|ctx:function:4:18|webgl:null"));
+    }
+
+    #[test]
+    fn custom_elements_upgrade_connect_observe_and_attach_shadow_roots() {
+        // A definition upgrades the elements already in the page and builds new ones; lifecycle callbacks run on
+        // connect, attribute change and removal; a shadow root is found through its host.
+        let html = r#"<!doctype html><x-card id="a" title="one"></x-card><x-shadow id="s"><span class="light">light</span></x-shadow>
+            <p id="result">pending</p><script>
+            const log = [];
+            class XCard extends HTMLElement {
+                static get observedAttributes() { return ['title']; }
+                constructor() { super(); this.made = true; }
+                connectedCallback() { log.push('connected:' + this.getAttribute('title')); }
+                disconnectedCallback() { log.push('disconnected'); }
+                attributeChangedCallback(name, oldValue, newValue) { log.push('attr:' + name + ':' + oldValue + '>' + newValue); }
+            }
+            class XShadow extends HTMLElement {
+                constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<b class="inner">inner</b>'; }
+            }
+            customElements.define('x-card', XCard);
+            customElements.define('x-shadow', XShadow);
+            const a = document.getElementById('a');
+            log.push('upgraded:' + (a instanceof XCard) + ':' + a.made);
+            const fresh = document.createElement('x-card');
+            log.push('made:' + (fresh instanceof XCard) + ':' + fresh.made);
+            a.setAttribute('title', 'two');
+            a.remove();
+            const host = document.getElementById('s');
+            const root = host.shadowRoot;
+            log.push('shadow:' + (root instanceof ShadowRoot) + ':' + root.querySelector('.inner').textContent);
+            document.getElementById('result').textContent = log.join('|');
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640, Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(
+            page.text_of("#result").as_deref(),
+            Some("attr:title:null>one|connected:one|upgraded:true:true|made:true:true|attr:title:one>two|disconnected|shadow:true:inner")
+        );
+    }
+
+    #[test]
+    fn tree_walkers_visit_elements_comments_and_text_in_document_order() {
+        let html = r#"<!doctype html><div id="root"><p>a</p><!--c--><span><i>b</i></span></div><p id="result"></p><script>
+            const root = document.getElementById('root');
+            let node;
+            const elements = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+            const names = [];
+            while ((node = elements.nextNode())) names.push(node.nodeName);
+            const comments = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+            const marks = [];
+            while ((node = comments.nextNode())) marks.push(node.nodeValue);
+            const text = document.createNodeIterator(root, NodeFilter.SHOW_TEXT);
+            const words = [];
+            while ((node = text.nextNode())) words.push(node.nodeValue);
+            document.getElementById('result').textContent = names.join(',') + '|' + marks.join(',') + '|' + words.join(',');
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640, Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(page.text_of("#result").as_deref(), Some("P,SPAN,I|c|a,b"));
+    }
+
+    #[test]
+    fn dom_ranges_read_clone_and_build_fragments() {
+        let html = r#"<!doctype html><div id="root">alpha<b>beta</b>gamma</div><p id="result"></p><script>
+            const root = document.getElementById('root');
+            const range = document.createRange();
+            range.selectNodeContents(root);
+            const text = range.toString();
+            const copy = range.cloneContents();
+            const fragment = document.createRange().createContextualFragment('<i>x</i>y');
+            document.getElementById('result').textContent = [text, copy.childNodes.length, fragment.childNodes.length, range.collapsed].join('|');
+        </script>"#;
+        let page = Page::new(html, "https://example.org/", 360, 640, Arc::new(SyncNet::new(1024)), &mut || true);
+        assert_eq!(page.text_of("#result").as_deref(), Some("alphabetagamma|3|2|false"));
     }
 
     #[test]

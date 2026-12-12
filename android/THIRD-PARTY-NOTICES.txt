@@ -1,0 +1,16 @@
+PrAI Browser bundles these third-party libraries in its native Android video player:
+
+ExoPlayer 2.19.1 (Apache License 2.0)
+https://github.com/google/ExoPlayer
+
+Guava 31.1-android (Apache License 2.0)
+https://github.com/google/guava
+
+Guava FailureAccess 1.0.1 (Apache License 2.0)
+https://github.com/google/guava
+
+AndroidX Annotation 1.3.0 (Apache License 2.0)
+https://developer.android.com/jetpack/androidx
+
+The corresponding license text is available at:
+https://www.apache.org/licenses/LICENSE-2.0.txt

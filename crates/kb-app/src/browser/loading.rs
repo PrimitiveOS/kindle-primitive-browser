@@ -256,7 +256,11 @@ impl Browser {
             }
             Err(e) => {
                 eprintln!("[{}] {url}: {e}", if post { "post" } else { "load" });
-                let html = ui::error("Could not load this page", &load_reason(&e), &e);
+                let html = if e.contains("resolves to this device") {
+                    ui::error_public_dns("Could not load this page", &load_reason(&e), &e)
+                } else {
+                    ui::error("Could not load this page", &load_reason(&e), &e)
+                };
                 self.start_build(&html, &url, false, true, after);
             }
         }
@@ -378,8 +382,15 @@ impl Browser {
     }
 
     pub(super) fn follow_script_navigation(&mut self) -> bool {
+        let changes = self.page_on(|p| p.take_url_changes()).unwrap_or_default();
+        let next = self.page_on(|p| p.take_navigation()).flatten();
+        self.apply_script_navigation(changes, next)
+    }
+
+    /// Apply the address changes and the navigation a script asked for (read by the page in its own thread).
+    pub(super) fn apply_script_navigation(&mut self, changes: Vec<(String, bool, String)>, next: Option<String>) -> bool {
         // history.pushState/replaceState: show each new address in order, and keep the history entries current.
-        for (url, replace, state) in self.page_on(|p| p.take_url_changes()).unwrap_or_default() {
+        for (url, replace, state) in changes {
             self.url = url.clone();
             self.pushed_states.insert(url.clone(), (document_of(&self.page_url), state));
             if replace {
@@ -394,7 +405,7 @@ impl Browser {
             }
             self.save_session();
         }
-        if let Some(next) = self.page_on(|p| p.take_navigation()).flatten() {
+        if let Some(next) = next {
             self.pending_nav = Some(next);
         }
         let Some(next) = self.pending_nav.take() else { return false };
