@@ -6,13 +6,21 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-12-12
+## [0.4.0] - 2026-12-12
 
-Device builds 0.2.19 to 0.2.22 are part of this release; they were not tagged.
+This release joins the `feature/system-layer` line (device builds 0.2.19 to 0.2.22, not tagged) with `main`'s
+Browser 0.3.0. Both lines are described here.
 
 ### Added
 
-- Web pages from the Android port, shared and checked on the computer (82 desktop scenarios pass):
+- The page is painted on its own thread (`browser/host.rs`, see `docs/06-page-worker.md`). The bars, menus, address
+  bar, keyboard and settings respond while a page is being painted.
+- Automated device tests (`tests/device/run.py`, `docs/07-device-tests.md`): the browser can read its touch and
+  buttons from test FIFOs named in its folder; absent by default.
+- Under Primitive Launcher the browser follows the system layer. The library entry declares `# Wake: redraw`, and
+  the browser draws its whole screen again when the launcher asks (`SIGUSR1`). `Browser.sh` ignores the signal in
+  its own shell.
+- Web pages from the Android port, shared and checked on the computer (83 desktop scenarios pass):
   - Timers run one at a time, and promise jobs run between them; a timer cancelled by a job does not run.
     Timer callbacks get the window as `this`.
   - Event-handler properties (`onclick`, `onload`, `onabort`, ...) take part in dispatch in registration order;
@@ -25,14 +33,43 @@ Device builds 0.2.19 to 0.2.22 are part of this release; they were not tagged.
   - Find: next and previous wrap through the same search.
 - `kb-platform`: the platform's settings (data folder, fonts, User-Agent). `scripts/check-layering.sh` keeps device
   names out of the shared crates (§2.13).
+
+### Changed
+
+- Loading a page no longer blocks the bars, the menus or the settings: the download runs on its own thread, the page
+  is built on the page worker, and the chrome layers are drawn on their own worker (see `docs/06-page-worker.md`).
+- A page change waits for its paint; a change to the bars, sheets or keyboard is shown at once, over the picture on
+  screen. A page turn or scroll that needs a paint shows when the paint is finished.
+- The Display sheet's screen refresh choices (page content, bars and taps, and the screen refresh with its note)
+  come from the device. The Kindle offers the e-ink waveforms (AUTO, GC16, GL16, REAGL, DU); a device without an
+  e-ink panel shows no refresh section. The shared code no longer names a waveform (§2.13).
+- The browser's User-Agent names the version (`PrimitiveBrowser/0.4.0`), and the Kindle's User-Agent keeps its
+  Kindle name.
+- Under Primitive Launcher the whole browser, bars and pages, follows the system's light or dark mode, and the
+  Display sheet has no Day and Night. Opened alone, Night works as before.
+- Under Primitive Launcher the swipe down from the top edge opens the launcher's quick settings. The browser's own
+  panel opens only when the browser is opened alone.
+- The launcher's redraw after a theme switch draws the whole screen with the page waveform, without a flash. A
+  second GC16 flash showed the old theme for a moment.
+
+## [0.3.0] - 2026-11-25
+
+### Added
+
+- The page is painted on its own thread (`browser/host.rs`, see `docs/06-page-worker.md`). The bars, menus, address
+  bar, keyboard and settings respond while a page is being painted.
+- Automated device tests (`tests/device/run.py`, `docs/07-device-tests.md`): the browser can read its touch and
+  buttons from test FIFOs named in its folder; absent by default.
 - Under Primitive Launcher the browser follows the system layer. The library entry declares `# Wake: redraw`, and
   the browser draws its whole screen again when the launcher asks (`SIGUSR1`). `Browser.sh` ignores the signal in
   its own shell.
 
 ### Changed
 
-- The Display sheet's screen refresh choices (page content, bars and taps, and the screen refresh with its note) come from the device. The Kindle offers the e-ink waveforms (AUTO, GC16, GL16, REAGL, DU); a device without an e-ink panel shows no refresh section. The shared code no longer names a waveform (§2.13).
-- The browser's User-Agent names the version (`PrimitiveBrowser/0.3.0`), and the Kindle's User-Agent keeps its Kindle name.
+- Loading a page no longer blocks the bars, the menus or the settings: the download runs on its own thread, the page
+  is built on the page worker, and the chrome layers are drawn on their own worker (see `docs/06-page-worker.md`).
+- A page change waits for its paint; a change to the bars, sheets or keyboard is shown at once, over the picture on
+  screen. A page turn or scroll that needs a paint shows when the paint is finished.
 - Under Primitive Launcher the whole browser, bars and pages, follows the system's light or dark mode, and the
   Display sheet has no Day and Night. Opened alone, Night works as before.
 - Under Primitive Launcher the swipe down from the top edge opens the launcher's quick settings. The browser's own

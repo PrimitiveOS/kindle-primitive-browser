@@ -12,6 +12,7 @@ Written in Rust. It runs on the Kindle itself, and the screen is grayscale e-ink
 [![Tag](https://img.shields.io/github/v/tag/PrimitiveOS/kindle-primitive-browser?label=tag)](https://github.com/PrimitiveOS/kindle-primitive-browser/tags)
 [![Licence: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/licence-PolyForm%20Noncommercial%201.0.0-blue)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/PrimitiveOS/kindle-primitive-browser?style=social)](https://github.com/PrimitiveOS/kindle-primitive-browser/stargazers)
+[![Store downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fprimitiveos.github.io%2Fkindle-primitive-catalog%2Fv1%2Fbadges%2Fprimitive-browser.json)](https://primitiveos.github.io/kindle-primitive-catalog/v1/index.json)
 
 [**Download**](https://github.com/PrimitiveOS/kindle-primitive-browser/releases/latest) ·
 [**Install guide**](docs/INSTALL.md) ·
@@ -129,7 +130,7 @@ standalone USB package for macOS, Linux and Windows.
 | Kindle Oasis 3 (1264 × 1680, firmware 5.18.2) | ✅ Verified on hardware |
 | Other Kindle models | 🛠️ Not supported yet. See [device support](docs/DEVICES.md) for the plan. |
 
-**Current version: 0.3.0.** Versioning and tags are in [versioning](docs/VERSIONING.md). Hardware
+**Current version: 0.4.0.** Versioning and tags are in [versioning](docs/VERSIONING.md). Hardware
 observations are in [device notes](docs/device-notes.md).
 
 ## Limits
@@ -302,6 +303,10 @@ spike/              Early experiments (not part of the build)
 
 Issues and pull requests are welcome. Read [contributing](CONTRIBUTING.md) first. Device changes need a
 hardware test on the Oasis 3, and a note of the result in the pull request.
+
+## Downloads
+
+The badge at the top shows the number of Store downloads. It counts GitHub downloads of this app's release packages, across all versions and architectures, and is refreshed daily from the [Store catalog](https://primitiveos.github.io/kindle-primitive-catalog/v1/index.json).
 
 ## Licence
 
