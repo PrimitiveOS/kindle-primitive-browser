@@ -37,7 +37,6 @@ undo() { set_version "$current"; echo "build or install failed: version left at 
 trap undo ERR
 
 cd "$ROOT"
-cargo build --release --workspace >/dev/null
 cargo zigbuild --release -p kb-kindle --target armv7-unknown-linux-musleabihf >/dev/null
 BIN=target/armv7-unknown-linux-musleabihf/release/kb-kindle
 # Over SSH when the Kindle is on Wi-Fi (or KINDLE_HOST is set); over USB only when the Kindle is mounted and no host is given.
