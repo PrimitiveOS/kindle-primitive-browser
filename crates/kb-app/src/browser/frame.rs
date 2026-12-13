@@ -266,6 +266,13 @@ impl Browser {
 
     pub fn page_ready(&mut self) -> Option<Update> {
         self.collect();
+        // A tap the page answered (an empty-page tap shows or hides the bars) takes effect as soon as its answer
+        // arrives, not at the next idle tick.
+        if self.apply_pending_taps() {
+            if let Some(update) = self.try_frame() {
+                return Some(update);
+            }
+        }
         if self.paint.is_none() {
             self.start_paint_if_needed();
         }

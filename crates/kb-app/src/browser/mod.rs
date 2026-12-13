@@ -399,10 +399,12 @@ mod responsive_tests {
         b.page_step(1.0);
         assert!(b.try_frame().is_none(), "a page change waits for its paint");
         assert!(b.paint_in_flight());
-        b.action("menu");
-        let bars = b.try_frame().expect("the menu is shown while the page is painted");
-        assert!(b.paint_in_flight(), "the menu came before the paint finished");
-        assert_eq!(bars.rows.1, b.height, "the update is the menu's rows");
+        // The tabs sheet, not the menu: with the android-ui feature (enabled for the whole workspace by kb-android) the
+        // menu is native and draws nothing here.
+        b.action("tabs");
+        let bars = b.try_frame().expect("the tabs sheet is shown while the page is painted");
+        assert!(b.paint_in_flight(), "the sheet came before the paint finished");
+        assert_eq!(bars.rows.1, b.height, "the update is the sheet's rows");
         let _ = b.frame();
         assert!(!b.paint_in_flight());
     }

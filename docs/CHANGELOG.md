@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-13
+
 ### Added
 
 - Web platform for modern sites, checked on truyendich.space and youtube.com in the simulator:
@@ -39,6 +41,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- A tap on empty page content (it shows or hides the top and bottom bars) takes effect as soon as the page answers,
+  not at the next idle tick of the Kindle. On the Oasis 3 the browser's own time from tap to frame is about 20 ms.
+- A menu, tabs or other sheet opened over a page no longer shows the previous sheet's picture; it is drawn when its
+  own render is ready.
+- `cargo test --workspace` passes: `kb-android` enables the `android-ui` feature for the whole workspace, which made
+  the test that opened the menu fail. That test opens the tabs sheet now.
 - Work a page queues during a click, an event or an observer callback runs before that host call returns: scripts
   (a lazy chunk) and due timers (React's follow-up work). Before, that work waited for a load loop that had ended, so
   a chunk loaded by a click never ran and components stayed as their fallbacks (truyendich's card rows).
