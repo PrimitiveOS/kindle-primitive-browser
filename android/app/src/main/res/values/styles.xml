@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PrAI Browser</string>
+    <string name="video_fullscreen">Full screen</string>
+    <string name="video_exit_fullscreen">Exit full screen</string>
+    <string name="video_play">Play video</string>
+    <string name="video_pause">Pause video</string>
+    <string name="video_buffering">Buffering…</string>
+    <string name="video_open_catalog">Open in PrAI YouTube</string>
+    <color name="window_background">#F4F3EF</color>
+    <style name="BrowserTheme" parent="android:style/Theme.Holo.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+</resources>

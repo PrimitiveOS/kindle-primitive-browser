@@ -22,10 +22,10 @@ use ureq::{
 };
 
 pub mod store;
+mod android_dns;
 
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 
-const USER_AGENT: &str = "Mozilla/5.0 (Linux; Kindle; U) PrimitiveBrowser/0.1";
 
 #[derive(Debug, Clone)]
 pub struct Fetched {
@@ -56,7 +56,7 @@ fn agent() -> &'static ureq::Agent {
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_global(Some(Duration::from_secs(30)))
             .max_redirects(8)
-            .user_agent(USER_AGENT)
+            .user_agent(kb_platform::user_agent())
             .http_status_as_error(false)
             .build();
         let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), CachedResolver);
@@ -190,13 +190,45 @@ fn forget_host(url: &str) {
     }
 }
 
+/// The addresses from the app's DNS helper. A site the user allowed for public DNS, which the helper sends to
+/// this device, is looked up through public DNS instead.
+fn resolve_android(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    let addresses = android_dns::resolve(host, port)?;
+    if port == 443 && is_loopback_answer(&addresses) && android_dns::public_dns_allowed(host) {
+        return android_dns::resolve_public(host, port);
+    }
+    Ok(addresses)
+}
+
+fn is_loopback_answer(addresses: &[SocketAddr]) -> bool {
+    !addresses.is_empty() && addresses.iter().all(|address| address.ip().is_loopback())
+}
+
+/// Let the user retry an HTTPS site with public DNS when the device resolves it to its own address.
+pub fn allow_public_dns_for(url: &str) -> std::io::Result<()> {
+    if android_dns::enabled() && url.starts_with("https://") {
+        if let Some((host, port)) = host_and_port(url) {
+            if port == 443 && is_loopback_answer(&android_dns::resolve(&host, port)?) {
+                android_dns::allow_public_dns(&host)?;
+                forget_addrs(&host, port);
+                return Ok(());
+            }
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "the site is not sent to this device"))
+}
+
 /// The addresses of `host:port`: the remembered ones while fresh, otherwise a new lookup, which is then
 /// remembered.
 fn resolve_host(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
     if let Some(addrs) = cached_addrs(host, port) {
         return Ok(addrs);
     }
-    let addrs: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
+    let addrs: Vec<SocketAddr> = if android_dns::enabled() {
+        resolve_android(host, port)?
+    } else {
+        (host, port).to_socket_addrs()?.collect()
+    };
     if !addrs.is_empty() {
         if let Ok(mut cache) = dns_cache().lock() {
             cache.insert((host.to_string(), port), (Instant::now(), addrs.clone()));
@@ -228,6 +260,16 @@ impl Resolver for CachedResolver {
                 if !result.is_empty() {
                     return Ok(result);
                 }
+            }
+        }
+        if android_dns::enabled() {
+            if let Some((host, port)) = uri_host_and_port(uri) {
+                let addrs = android_dns::resolve(&host, port).map_err(ureq::Error::Io)?;
+                let mut result = self.empty();
+                for addr in config.ip_family().keep_wanted(addrs.into_iter()).take(MAX_ADDRS) {
+                    result.push(addr);
+                }
+                return Ok(result);
             }
         }
         DefaultResolver::default().resolve(uri, config, timeout)

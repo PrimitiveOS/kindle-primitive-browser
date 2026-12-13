@@ -6,6 +6,111 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-13
+
+### Added
+
+- Web platform for modern sites, checked on truyendich.space and youtube.com in the simulator:
+  - DOM comments are kept: child lists, `previousSibling`, `data`, `createComment`, `cloneNode`. React's streaming
+    boundaries need them.
+  - `MessageChannel` (messages are tasks), `performance` navigation timing, `WeakRef`, `visualViewport`, a small
+    `Intl`, `Document`, `Window`, `DocumentFragment`, `ShadowRoot`, `HTMLSlotElement`, `CDATASection`.
+  - Custom elements: `customElements.define`, upgrade of existing elements, `connectedCallback`,
+    `disconnectedCallback`, `attributeChangedCallback`, `whenDefined`. `attachShadow` flattens the shadow tree into
+    its host (slots show the light children in order; no full composition).
+  - Dynamic scripts: a `<script>` a page inserts runs once fetched, with `load` or `error`.
+  - `TreeWalker`, `NodeIterator`, `NodeFilter`; a DOM `Range` (boundaries, clone, delete, fragments; rectangles are zero).
+  - Legacy and UI events (`createEvent`, `initEvent`, `MouseEvent`, `KeyboardEvent`, `AnimationEvent`, ...); a 2D
+    canvas context that accepts drawing calls and draws nothing; template `content`.
+  - Scripts up to 16 MB; the JavaScript heap is 256 MB (a 9.7 MB app module needs it to compile; see the
+    validation notes on the device budget); `KB_JS_BUDGET_MS` sets the time budget for measuring.
+- A Desktop page width (1024 CSS px) beside Narrow, Medium and Wide. Sites with side panels show them at this
+  width. Medium stays the default. Simulator scenarios: `page_width_default_is_medium`,
+  `page_width_desktop_applies_wide_rules`.
+- Validation screenshots and logs for truyendich.space and youtube.com in `docs/validation/`.
+
+### Changed
+
+- The browser's goal is narrowed: YouTube is no longer a goal. Its evidence moved to `prai-youtube-android`. The
+  reference test for modern sites is truyendich.space.
+- The Display sheet's page width note describes Desktop.
+- A page's load runs its tasks in slices until the page is idle, within a 10 s load cap. Timers due within 6 s of
+  the page's clock run during load, so a loader that waits a few seconds still starts.
+- A script inserted by a page runs in a task of its own. A run cut short by the budget no longer strands the
+  scripts queued behind it.
+
+### Fixed
+
+- A tap on empty page content (it shows or hides the top and bottom bars) takes effect as soon as the page answers,
+  not at the next idle tick of the Kindle. On the Oasis 3 the browser's own time from tap to frame is about 20 ms.
+- A menu, tabs or other sheet opened over a page no longer shows the previous sheet's picture; it is drawn when its
+  own render is ready.
+- `cargo test --workspace` passes: `kb-android` enables the `android-ui` feature for the whole workspace, which made
+  the test that opened the menu fail. That test opens the tabs sheet now.
+- Work a page queues during a click, an event or an observer callback runs before that host call returns: scripts
+  (a lazy chunk) and due timers (React's follow-up work). Before, that work waited for a load loop that had ended, so
+  a chunk loaded by a click never ran and components stayed as their fallbacks (truyendich's card rows).
+- Dynamic scripts queued together run in one task, in order; a run no longer stops when a script fails.
+- A parsed `<template>` in the page keeps its contents where the parser put them: `content`, `innerHTML` and stamping
+  (`importNode`, `cloneNode`, insertion) all work on them.
+- `hasAttribute` reported every absent attribute as present (a native read gives `undefined`, not `null`).
+- `TextDecoder` decodes streamed UTF-8: a character split across chunks is kept until it completes. Its
+  `encoding` reads `utf-8`.
+- Fragment insertion moves comment nodes as well as elements.
+- Fetches that panic are reported as failed, not dropped.
+- `document.scripts`, `images`, `links`, `forms` and `embeds` exist; `window.frames` is the window and
+  `window.opener` is `null`.
+- Dynamic scripts that are JSON or templates (`type="application/ld+json"`) are not evaluated.
+- Intersection observers report targets that overlap the viewport, and re-check after layout and scrolling.
+  Link prefetching no longer fires for every link on a page.
+- Error messages show their name and message; unhandled promise rejections are reported.
+
+## [0.4.0] - 2026-12-12
+
+This release joins the `feature/system-layer` line (device builds 0.2.19 to 0.2.22, not tagged) with `main`'s
+Browser 0.3.0. Both lines are described here.
+
+### Added
+
+- The page is painted on its own thread (`browser/host.rs`, see `docs/06-page-worker.md`). The bars, menus, address
+  bar, keyboard and settings respond while a page is being painted.
+- Automated device tests (`tests/device/run.py`, `docs/07-device-tests.md`): the browser can read its touch and
+  buttons from test FIFOs named in its folder; absent by default.
+- Under Primitive Launcher the browser follows the system layer. The library entry declares `# Wake: redraw`, and
+  the browser draws its whole screen again when the launcher asks (`SIGUSR1`). `Browser.sh` ignores the signal in
+  its own shell.
+- Web pages from the Android port, shared and checked on the computer (83 desktop scenarios pass):
+  - Timers run one at a time, and promise jobs run between them; a timer cancelled by a job does not run.
+    Timer callbacks get the window as `this`.
+  - Event-handler properties (`onclick`, `onload`, `onabort`, ...) take part in dispatch in registration order;
+    `{ once: true }` listeners on elements work; a handler that returns `false` cancels the default action.
+  - `ResizeObserver` reports content, border and device-pixel sizes after each layout (it was a no-op).
+  - Web Crypto: `getRandomValues` and `randomUUID` use the system's entropy (they used `Math.random`), and
+    `crypto.subtle.digest` (SHA-1, SHA-256, SHA-384, SHA-512) runs in secure contexts only.
+  - `classList` reads and writes the `class` attribute, so a page that overrides `className` does not break it.
+  - Custom elements keep their own `data` and `as` properties; only text nodes and links reflect them.
+  - Find: next and previous wrap through the same search.
+- `kb-platform`: the platform's settings (data folder, fonts, User-Agent). `scripts/check-layering.sh` keeps device
+  names out of the shared crates (§2.13).
+
+### Changed
+
+- Loading a page no longer blocks the bars, the menus or the settings: the download runs on its own thread, the page
+  is built on the page worker, and the chrome layers are drawn on their own worker (see `docs/06-page-worker.md`).
+- A page change waits for its paint; a change to the bars, sheets or keyboard is shown at once, over the picture on
+  screen. A page turn or scroll that needs a paint shows when the paint is finished.
+- The Display sheet's screen refresh choices (page content, bars and taps, and the screen refresh with its note)
+  come from the device. The Kindle offers the e-ink waveforms (AUTO, GC16, GL16, REAGL, DU); a device without an
+  e-ink panel shows no refresh section. The shared code no longer names a waveform (§2.13).
+- The browser's User-Agent names the version (`PrimitiveBrowser/0.4.0`), and the Kindle's User-Agent keeps its
+  Kindle name.
+- Under Primitive Launcher the whole browser, bars and pages, follows the system's light or dark mode, and the
+  Display sheet has no Day and Night. Opened alone, Night works as before.
+- Under Primitive Launcher the swipe down from the top edge opens the launcher's quick settings. The browser's own
+  panel opens only when the browser is opened alone.
+- The launcher's redraw after a theme switch draws the whole screen with the page waveform, without a flash. A
+  second GC16 flash showed the old theme for a moment.
+
 ## [0.3.0] - 2026-11-25
 
 ### Added

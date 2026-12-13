@@ -4,6 +4,12 @@
 use super::*;
 
 impl Browser {
+    /// Debug: evaluate script text in the current page and return the result as text.
+    pub fn eval_in_page(&self, code: &str) -> String {
+        let code = code.to_string();
+        self.page_on(move |p| p.eval_text(&code).unwrap_or_default()).unwrap_or_default()
+    }
+
     /// Elements matching `selector` on the page on screen (debugging and tests).
     pub fn count_in_page(&self, selector: &str) -> usize {
         let sel = selector.to_string();
@@ -107,6 +113,12 @@ impl Browser {
     pub fn link_at_screen(&self, x: f32, y: f32) -> Option<String> {
         let off = self.page_offset() as f32;
         self.page_on(move |p| p.link_at(x, y - off)).flatten()
+    }
+
+    /// Layout boxes of the elements matching `selector` (debugging): x, y, width, height, class.
+    pub fn boxes_in_page(&self, selector: &str) -> Vec<(f32, f32, f32, f32, String)> {
+        let sel = selector.to_string();
+        self.page_on(move |p| p.boxes_of(&sel)).unwrap_or_default()
     }
 
     /// Text of the first element matching `selector` on the page on screen (tests and debugging).

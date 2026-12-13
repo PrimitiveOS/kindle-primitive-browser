@@ -11,6 +11,7 @@ blitz-paint.workspace = true
 blitz-traits.workspace = true
 anyrender_vello_cpu.workspace = true
 parley.workspace = true
+kb-platform = { path = "../kb-platform" }
 kb-net = { path = "../kb-net" }
 kb-js = { path = "../kb-js" }
 url = "2"

@@ -26,21 +26,28 @@ pub struct Update {
 }
 
 impl Update {
-    /// Rows `[start, end)` as a standalone gray buffer (full width).
+    /// Bytes a pixel takes in this frame: 1 for gray, 2 for RGB565 (from the size of the picture).
+    pub fn bytes_per_pixel(&self) -> usize {
+        let pixels = (self.width * self.height) as usize;
+        if pixels == 0 { 1 } else { (self.gray.len() / pixels).max(1) }
+    }
+
+    /// Rows `[start, end)` as a standalone buffer (full width).
     pub fn region(&self) -> Vec<u8> {
         let (a, b) = self.rows;
-        let w = self.width as usize;
+        let w = self.width as usize * self.bytes_per_pixel();
         self.gray[a as usize * w..b as usize * w].to_vec()
     }
 
-    /// The changed rectangle: (x, width, gray), where the gray is the rows of the columns `[x, x + width)`.
+    /// The changed rectangle: (x, width, pixels), where the pixels are the rows of the columns `[x, x + width)`.
     pub fn changed_area(&self) -> (u32, u32, Vec<u8>) {
         let (a, b) = self.rows;
         let (x0, x1) = (self.cols.0.min(self.width), self.cols.1.min(self.width));
-        let w = self.width as usize;
-        let mut out = Vec::with_capacity(((b - a) * (x1 - x0)) as usize);
+        let bpp = self.bytes_per_pixel();
+        let w = self.width as usize * bpp;
+        let mut out = Vec::with_capacity(((b - a) * (x1 - x0)) as usize * bpp);
         for row in a as usize..b as usize {
-            out.extend_from_slice(&self.gray[row * w + x0 as usize..row * w + x1 as usize]);
+            out.extend_from_slice(&self.gray[row * w + x0 as usize * bpp..row * w + x1 as usize * bpp]);
         }
         (x0, x1 - x0, out)
     }

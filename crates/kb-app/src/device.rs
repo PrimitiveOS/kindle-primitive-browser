@@ -40,12 +40,29 @@ impl DeviceStatus {
     }
 }
 
+/// The screen refresh choices of a device with an e-ink panel: the waveform names the device understands, for
+/// the page content and for the bars and taps, and the device's own default for each. The Display sheet shows
+/// its refresh section only when the device offers these; the shared browser never names a waveform.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RefreshModes {
+    pub page: Vec<String>,
+    pub ui: Vec<String>,
+    pub default_page: String,
+    pub default_ui: String,
+    /// A short explanation of the choices, shown under the refresh section (plain text).
+    pub note: String,
+}
+
 /// Reads and sets the device's controls.
 pub trait DeviceControl {
     fn status(&mut self) -> DeviceStatus;
     fn set_brightness(&mut self, level: u32);
     fn set_warmth(&mut self, level: u32);
     fn set_wifi(&mut self, on: bool);
+    /// The screen refresh choices, when the device's panel has waveforms to choose from.
+    fn refresh_modes(&self) -> Option<RefreshModes> {
+        None
+    }
 }
 
 /// No device: the panel shows defaults, and changes stay on screen only.

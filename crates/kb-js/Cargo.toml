@@ -9,4 +9,7 @@ blitz-dom.workspace = true
 blitz-html.workspace = true
 blitz-traits.workspace = true
 rquickjs = "0.14"
+ring = "0.17"
+url = "2"
 kb-net = { path = "../kb-net" }
+kb-platform = { path = "../kb-platform" }

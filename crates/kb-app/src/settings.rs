@@ -3,7 +3,7 @@
 
 use crate::storage::{data_file, read_pairs, write_pairs};
 
-pub const PAGE_WIDTHS: [u32; 3] = [412, 600, 800];
+pub const PAGE_WIDTHS: [u32; 4] = [412, 600, 800, 1024];
 
 pub(crate) const DEFAULT_PAGE_WIDTH: u32 = 600;
 
@@ -13,6 +13,7 @@ pub fn width_name(width: u32) -> &'static str {
     match width {
         412 => "Narrow",
         800 => "Wide",
+        1024 => "Desktop",
         _ => "Medium",
     }
 }
@@ -27,9 +28,11 @@ pub(crate) struct Settings {
     pub(crate) home_recent_open: bool,
     /// Whether images are fetched and drawn. Off saves memory and bandwidth for text reading.
     pub(crate) images: bool,
-    /// The e-ink waveform for page content (page turns, loads). One of `PAGE_WAVES`.
+    /// The refresh choice for page content (page turns, loads): one the device offers (`RefreshModes::page`),
+    /// or empty for the device's default.
     pub(crate) page_wave: String,
-    /// The waveform for bars, taps and the keyboard. One of `UI_WAVES`.
+    /// The refresh choice for bars, taps and the keyboard: one the device offers (`RefreshModes::ui`), or empty
+    /// for the device's default.
     pub(crate) ui_wave: String,
     /// Whether a finished page gets a full flash (clears ghosting from the previous page).
     pub(crate) flash_on_load: bool,
@@ -44,11 +47,6 @@ pub(crate) struct Settings {
     pub(crate) book_lines: bool,
 }
 
-/// Page waveforms the Display sheet offers (fbink names). AUTO is the default: it is what the Kindle's own reader
-/// sends (partial updates with the driver choosing the waveform, measured in the e-ink driver's log).
-pub const PAGE_WAVES: [&str; 5] = ["AUTO", "GC16", "GL16", "REAGL", "DU"];
-/// Waveforms for bars and taps.
-pub const UI_WAVES: [&str; 2] = ["DU", "GL16"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -59,8 +57,8 @@ impl Default for Settings {
             home_bookmarks_open: true,
             home_recent_open: true,
             images: false,
-            page_wave: "AUTO".to_string(),
-            ui_wave: "DU".to_string(),
+            page_wave: String::new(),
+            ui_wave: String::new(),
             flash_on_load: false,
             page_dither: false,
             solid_text: true,
@@ -93,8 +91,8 @@ impl Settings {
             home_bookmarks_open: flag("home_bookmarks_open", true),
             home_recent_open: flag("home_recent_open", true),
             images: flag("images", false),
-            page_wave: get("page_wave").filter(|w| PAGE_WAVES.contains(&w.as_str())).unwrap_or_else(|| "AUTO".to_string()),
-            ui_wave: get("ui_wave").filter(|w| UI_WAVES.contains(&w.as_str())).unwrap_or_else(|| "DU".to_string()),
+            page_wave: get("page_wave").unwrap_or_default(),
+            ui_wave: get("ui_wave").unwrap_or_default(),
             flash_on_load: flag("flash_on_load", false),
             page_dither: flag("page_dither", false),
             solid_text: flag("solid_text", true),

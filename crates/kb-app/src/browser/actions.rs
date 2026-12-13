@@ -93,8 +93,8 @@ impl Browser {
             return;
         }
         if let Some(name) = href.strip_prefix("kb:wave:page:") {
-            if let Some(w) = crate::settings::PAGE_WAVES.iter().find(|w| **w == name) {
-                self.settings.page_wave = w.to_string();
+            if let Some(w) = self.refresh_modes().and_then(|m| m.page.into_iter().find(|w| w.as_str() == name)) {
+                self.settings.page_wave = w;
                 self.settings.save();
                 self.sheet_layer = None;
                 self.touch_chrome(self.height - MENU_H, self.height, Wave::Text);
@@ -102,8 +102,8 @@ impl Browser {
             return;
         }
         if let Some(name) = href.strip_prefix("kb:wave:ui:") {
-            if let Some(w) = crate::settings::UI_WAVES.iter().find(|w| **w == name) {
-                self.settings.ui_wave = w.to_string();
+            if let Some(w) = self.refresh_modes().and_then(|m| m.ui.into_iter().find(|w| w.as_str() == name)) {
+                self.settings.ui_wave = w;
                 self.settings.save();
                 self.sheet_layer = None;
                 self.touch_chrome(self.height - MENU_H, self.height, Wave::Text);
@@ -156,6 +156,12 @@ impl Browser {
         }
         match href {
             "kb:addr" => self.enter_keyboard(),
+            "kb:publicdns" => {
+                // The user allows public DNS for this site, then the page is loaded again.
+                if kb_net::allow_public_dns_for(&self.url).is_ok() {
+                    self.reload();
+                }
+            }
             "kb:reload" => self.reload(),
             "kb:back" => self.back(),
             "kb:fwd" => self.forward(),

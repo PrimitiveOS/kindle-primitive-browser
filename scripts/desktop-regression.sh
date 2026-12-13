@@ -54,6 +54,14 @@ seed_bookmarks() {
     done
 }
 
+# run_demo runs a scenario with the demo device on (an e-ink panel's refresh choices, as on the Kindle).
+demo=
+run_demo() {
+    demo=1
+    run "$@"
+    demo=
+}
+
 run() {
     name=$1
     script=$2
@@ -66,7 +74,11 @@ run() {
     if [ -n "${SEED:-}" ]; then
         seed_bookmarks "$data" "$SEED"
     fi
-    printf '%s\n' "$script" | KB_FONTS="$FONTS" KB_DATA="$data" KB_OUT="$dir/final.png" KB_SHOTS="$dir" \
+    demo_env=
+    if [ -n "$demo" ]; then
+        demo_env=KB_DEMO_DEVICE=1
+    fi
+    printf '%s\n' "$script" | env $demo_env KB_FONTS="$FONTS" KB_DATA="$data" KB_OUT="$dir/final.png" KB_SHOTS="$dir" \
         timeout 300 "$BIN" >"$dir/log.txt" 2>&1
     rc=$?
     ok=1
@@ -218,6 +230,17 @@ run dom_apis "open $BASE/dom.html
 text #res
 quit" "byClass:2" "cl:true" "data:main" "closest:box"
 
+# The page width: a page sees the width the reader chose. Medium (600) is the default; Desktop (1024) makes the
+# min-width:1024px rules of a wide site apply, which is how a site shows its side panels.
+run page_width_default_is_medium "open $BASE/page_width.html
+text #out
+quit" "width=600;desktop=false"
+
+run page_width_desktop_applies_wide_rules "open $BASE/page_width.html
+action width:1024
+text #out
+quit" "[ui] action kb:width:1024" "width=1024;desktop=true"
+
 run js_platform_apis "open $BASE/apis.html
 text #out
 quit" "load fired" "abort:true" "uuid:36" "url:example.org/a/b:two" "b64:aGk=/hi"
@@ -285,7 +308,14 @@ text #out
 quit" "[text] #out: ticks:3"
 
 # The Display sheet holds the e-ink refresh choices: page waveform, bars and taps, flash on load, and a refresh.
-run display_refresh_choices "open $BASE/plain.html
+# Without a device with an e-ink panel the Display sheet has no refresh section, so no waveform is named.
+run display_refresh_hidden_without_device "open $BASE/plain.html
+action menu
+tapsel a[href=\"kb:display\"]
+count a[href=\"kb:wave:page:AUTO\"]
+quit" "[count] a[href=\"kb:wave:page:AUTO\"]: 0"
+
+run_demo display_refresh_choices "open $BASE/plain.html
 action menu
 tapsel a[href=\"kb:display\"]
 tapsel a[href=\"kb:wave:page:REAGL\"]

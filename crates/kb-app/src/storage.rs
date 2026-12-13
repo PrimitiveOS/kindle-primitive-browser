@@ -1,5 +1,5 @@
 //! Local data: bookmarks, history, settings and saved pages, kept as tab-separated files in the
-//! data folder (`KB_DATA`, or `/mnt/us/browser/data` on the Kindle).
+//! data folder (the platform's: `/mnt/us/browser/data` on the Kindle, `KB_DATA` on the computer).
 
 use std::{fs, path::PathBuf};
 

@@ -29,6 +29,7 @@ mod internal;
 mod keyboard;
 mod library;
 mod lines;
+mod platform;
 mod loading;
 mod nav;
 mod session;
@@ -108,6 +109,14 @@ pub struct Browser {
     pushed_states: std::collections::HashMap<String, (String, String)>,
     /// The find keyboard is open. The last query, its matches (device pixels) and the match shown.
     find_entry: bool,
+    /// The host edits text with its own keyboard (see platform.rs).
+    platform_text: bool,
+    /// The host should show its native menu (Android): set when the menu bar button is tapped.
+    menu_requested: bool,
+    /// Taps sent to the page that it has not answered yet, oldest first (see input.rs).
+    pending_taps: Vec<u64>,
+    /// When the open sheet appeared: a tap in the first moments after is the one that opened it, not a choice.
+    sheet_opened_at: Option<std::time::Instant>,
     find_query: String,
     find_matches: Vec<f64>,
     find_index: usize,
@@ -208,6 +217,10 @@ impl Browser {
             masked: false,
             pushed_states: std::collections::HashMap::new(),
             find_entry: false,
+            platform_text: cfg!(feature = "android-ui"),
+            menu_requested: false,
+            pending_taps: Vec::new(),
+            sheet_opened_at: None,
             find_query: String::new(),
             find_matches: Vec::new(),
             find_index: 0,
@@ -249,6 +262,21 @@ impl Browser {
     }
 
     /// Install the device's controls (the Kindle driver does this); the panel then shows its values.
+    /// The refresh choices the device's panel offers, if it has one (see `RefreshModes`).
+    pub(crate) fn refresh_modes(&self) -> Option<crate::device::RefreshModes> {
+        self.device.refresh_modes()
+    }
+
+    /// The refresh choices in use: the reader's, or the device's default for a choice never made.
+    pub(crate) fn effective_waves(&self) -> (String, String) {
+        let (default_page, default_ui) = self
+            .refresh_modes()
+            .map(|modes| (modes.default_page, modes.default_ui))
+            .unwrap_or_default();
+        let pick = |chosen: &str, default: String| if chosen.is_empty() { default } else { chosen.to_string() };
+        (pick(&self.settings.page_wave, default_page), pick(&self.settings.ui_wave, default_ui))
+    }
+
     pub fn set_device(&mut self, mut device: Box<dyn DeviceControl>) {
         self.device_status = device.status();
         self.device = device;
@@ -282,6 +310,18 @@ impl Browser {
             return None;
         }
         self.host.ask(move |slots| slots.page.as_mut().map(f)).flatten()
+    }
+
+    /// Queue work on the page and return at once. The page runs it in order, after the work sent before it, so
+    /// a scroll never waits for a script that is running.
+    pub(super) fn page_post(&self, f: impl FnOnce(&mut Page) + Send + 'static) {
+        if self.has_page() {
+            let _ = self.host.post(move |slots| {
+                if let Some(page) = slots.page.as_mut() {
+                    f(page);
+                }
+            });
+        }
     }
 
     pub fn url(&self) -> &str {
@@ -359,10 +399,12 @@ mod responsive_tests {
         b.page_step(1.0);
         assert!(b.try_frame().is_none(), "a page change waits for its paint");
         assert!(b.paint_in_flight());
-        b.action("menu");
-        let bars = b.try_frame().expect("the menu is shown while the page is painted");
-        assert!(b.paint_in_flight(), "the menu came before the paint finished");
-        assert_eq!(bars.rows.1, b.height, "the update is the menu's rows");
+        // The tabs sheet, not the menu: with the android-ui feature (enabled for the whole workspace by kb-android) the
+        // menu is native and draws nothing here.
+        b.action("tabs");
+        let bars = b.try_frame().expect("the tabs sheet is shown while the page is painted");
+        assert!(b.paint_in_flight(), "the sheet came before the paint finished");
+        assert_eq!(bars.rows.1, b.height, "the update is the sheet's rows");
         let _ = b.frame();
         assert!(!b.paint_in_flight());
     }

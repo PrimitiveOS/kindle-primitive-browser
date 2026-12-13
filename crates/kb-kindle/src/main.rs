@@ -27,6 +27,7 @@ use std::{
 
 mod device;
 mod eink;
+mod platform;
 mod profile;
 
 use kb_app::{Browser, Update, Wave, TOP_H};
@@ -719,6 +720,8 @@ fn install_crash_log() {
 }
 
 fn main() {
+    // The platform's settings come first: the data folder, the fonts and the User-Agent.
+    kb_platform::configure(platform::platform());
     install_crash_log();
     log("start");
     if std::env::var("PRIMITIVE_LAUNCHER").as_deref() == Ok("1") {
