@@ -716,6 +716,14 @@ impl Browser {
             Sheet::Choice => format!("choice|{}|{:?}", self.choice_title, self.choice_options),
         };
         if self.sheet_layer.as_ref().map_or(true, |c| c.key != key) {
+            // A different sheet (menu, tabs, display, choice) must not show the previous one's picture while its own
+            // renders: clear it, so the sheet area is blank until the new sheet is ready.
+            let kind_changed = self.sheet_layer.as_ref().is_some_and(|c| c.key.split('|').next() != key.split('|').next());
+            if kind_changed {
+                if let Some(layer) = self.sheet_layer.as_mut() {
+                    layer.gray.clear();
+                }
+            }
             let html = match sheet {
                 Sheet::Menu => ui::menu(
                     self.reader,
@@ -762,6 +770,10 @@ impl Browser {
             Sheet::Choice => self.choice_title.clone(),
         };
         if self.sheet_header.as_ref().map_or(true, |c| c.key != title) {
+            // A new title is a new sheet (or its count): do not show the previous title strip while this one renders.
+            if let Some(header) = self.sheet_header.as_mut() {
+                header.gray.clear();
+            }
             // Only the menu has a control in its title strip (Exit). Other sheets close by a tap on
             // the page above them.
             let controls = if sheet == Sheet::Menu { ui::find_button() + &ui::exit_button() } else { String::new() };
